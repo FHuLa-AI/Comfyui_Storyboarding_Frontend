@@ -1,0 +1,546 @@
+{
+  "3": {
+    "inputs": {
+      "detail_amount": 0.3,
+      "start": 0.3,
+      "end": 0.8,
+      "bias": 0.6,
+      "exponent": 1,
+      "start_offset": 0,
+      "end_offset": 0,
+      "fade": 0,
+      "smooth": true,
+      "cfg_scale_override": 0,
+      "sampler": [
+        "20",
+        0
+      ]
+    },
+    "class_type": "DetailDaemonSamplerNode",
+    "_meta": {
+      "title": "Detail Daemon Sampler"
+    }
+  },
+  "5": {
+    "inputs": {
+      "scheduler": "karras",
+      "steps": 40,
+      "denoise": 0.6,
+      "model": [
+        "37",
+        0
+      ]
+    },
+    "class_type": "BasicScheduler",
+    "_meta": {
+      "title": "BasicScheduler"
+    }
+  },
+  "11": {
+    "inputs": {
+      "upscale_method": "nearest-exact",
+      "scale_by": 1.2,
+      "samples": [
+        "201",
+        0
+      ]
+    },
+    "class_type": "LatentUpscaleBy",
+    "_meta": {
+      "title": "Upscale Latent By"
+    }
+  },
+  "20": {
+    "inputs": {
+      "sampler_name": "dpmpp_2m"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "KSamplerSelect"
+    }
+  },
+  "24": {
+    "inputs": {
+      "noise": [
+        "26",
+        0
+      ],
+      "guider": [
+        "60",
+        0
+      ],
+      "sampler": [
+        "3",
+        0
+      ],
+      "sigmas": [
+        "5",
+        0
+      ],
+      "latent_image": [
+        "11",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "SamplerCustomAdvanced"
+    }
+  },
+  "25": {
+    "inputs": {
+      "float": 7
+    },
+    "class_type": "Cfg Literal",
+    "_meta": {
+      "title": "Cfg Literal"
+    }
+  },
+  "26": {
+    "inputs": {
+      "noise_seed": [
+        "73",
+        0
+      ]
+    },
+    "class_type": "RandomNoise",
+    "_meta": {
+      "title": "RandomNoise"
+    }
+  },
+  "27": {
+    "inputs": {
+      "text": "worst_quality, bad_quality, poorly_detailed, extra_fingers, malformed_hands, deformed_feet,futa,",
+      "token_normalization": "none",
+      "weight_interpretation": "comfy",
+      "clip": [
+        "37",
+        1
+      ]
+    },
+    "class_type": "BNK_CLIPTextEncodeAdvanced",
+    "_meta": {
+      "title": "Negative from"
+    }
+  },
+  "28": {
+    "inputs": {
+      "text": "worst_quality, bad_quality, poorly_detailed, extra_fingers, malformed_hands, deformed_feet,futa,",
+      "token_normalization": "none",
+      "weight_interpretation": "comfy",
+      "clip": [
+        "37",
+        1
+      ]
+    },
+    "class_type": "BNK_CLIPTextEncodeAdvanced",
+    "_meta": {
+      "title": "Negative to"
+    }
+  },
+  "29": {
+    "inputs": {
+      "text": [
+        "93",
+        1
+      ],
+      "token_normalization": "length+mean",
+      "weight_interpretation": "comfy",
+      "clip": [
+        "37",
+        1
+      ]
+    },
+    "class_type": "BNK_CLIPTextEncodeAdvanced",
+    "_meta": {
+      "title": "Positive to"
+    }
+  },
+  "30": {
+    "inputs": {
+      "text": "",
+      "token_normalization": "length+mean",
+      "weight_interpretation": "comfy",
+      "clip": [
+        "37",
+        1
+      ]
+    },
+    "class_type": "BNK_CLIPTextEncodeAdvanced",
+    "_meta": {
+      "title": "Positive from"
+    }
+  },
+  "34": {
+    "inputs": {
+      "stop_at_clip_layer": -2,
+      "clip": [
+        "83",
+        1
+      ]
+    },
+    "class_type": "CLIPSetLastLayer",
+    "_meta": {
+      "title": "CLIP Set Last Layer"
+    }
+  },
+  "37": {
+    "inputs": {
+      "model": [
+        "83",
+        0
+      ],
+      "clip": [
+        "34",
+        0
+      ],
+      "lora_stack": [
+        "93",
+        3
+      ]
+    },
+    "class_type": "CR Apply LoRA Stack",
+    "_meta": {
+      "title": "💊 CR Apply LoRA Stack"
+    }
+  },
+  "49": {
+    "inputs": {
+      "lora_stack": [
+        "93",
+        3
+      ]
+    },
+    "class_type": "LoRA Stack to String converter",
+    "_meta": {
+      "title": "LoRA Stack to String converter"
+    }
+  },
+  "60": {
+    "inputs": {
+      "cfg": [
+        "25",
+        0
+      ],
+      "model": [
+        "37",
+        0
+      ],
+      "positive": [
+        "105",
+        0
+      ],
+      "negative": [
+        "102",
+        0
+      ]
+    },
+    "class_type": "CFGGuider",
+    "_meta": {
+      "title": "CFGGuider"
+    }
+  },
+  "61": {
+    "inputs": {
+      "model_name": "bbox/hand_yolov8n.pt"
+    },
+    "class_type": "UltralyticsDetectorProvider",
+    "_meta": {
+      "title": "UltralyticsDetectorProvider"
+    }
+  },
+  "62": {
+    "inputs": {
+      "model_name": "bbox/face_yolov8n_v2.pt"
+    },
+    "class_type": "UltralyticsDetectorProvider",
+    "_meta": {
+      "title": "UltralyticsDetectorProvider"
+    }
+  },
+  "69": {
+    "inputs": {
+      "samples": [
+        "24",
+        0
+      ],
+      "vae": [
+        "83",
+        2
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "71": {
+    "inputs": {
+      "guide_size": 512,
+      "guide_size_for": true,
+      "max_size": 1024,
+      "seed": [
+        "73",
+        0
+      ],
+      "steps": 30,
+      "cfg": [
+        "25",
+        0
+      ],
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "denoise": 0.4,
+      "feather": 7,
+      "noise_mask": true,
+      "force_inpaint": true,
+      "bbox_threshold": 0.5,
+      "bbox_dilation": 10,
+      "bbox_crop_factor": 3,
+      "sam_detection_hint": "center-1",
+      "sam_dilation": -4,
+      "sam_threshold": 0.93,
+      "sam_bbox_expansion": 0,
+      "sam_mask_hint_threshold": 0.7,
+      "sam_mask_hint_use_negative": "False",
+      "drop_size": 10,
+      "wildcard": "",
+      "cycle": 1,
+      "inpaint_model": false,
+      "noise_mask_feather": 20,
+      "tiled_encode": false,
+      "tiled_decode": false,
+      "image": [
+        "69",
+        0
+      ],
+      "model": [
+        "37",
+        0
+      ],
+      "clip": [
+        "37",
+        1
+      ],
+      "vae": [
+        "83",
+        2
+      ],
+      "positive": [
+        "105",
+        0
+      ],
+      "negative": [
+        "102",
+        0
+      ],
+      "bbox_detector": [
+        "61",
+        0
+      ]
+    },
+    "class_type": "FaceDetailer",
+    "_meta": {
+      "title": "HandDetailer"
+    }
+  },
+  "73": {
+    "inputs": {
+      "anything": [
+        "82",
+        0
+      ]
+    },
+    "class_type": "easy cleanGpuUsed",
+    "_meta": {
+      "title": "Clean VRAM Used"
+    }
+  },
+  "82": {
+    "inputs": {
+      "seed": 330198705337765
+    },
+    "class_type": "Seed (rgthree)",
+    "_meta": {
+      "title": "Seed (rgthree)"
+    }
+  },
+  "83": {
+    "inputs": {
+      "ckpt_name": "illustrious\\rustoriousIL_v10.safetensors"
+    },
+    "class_type": "CheckpointLoaderSimple",
+    "_meta": {
+      "title": "Load Checkpoint"
+    }
+  },
+  "86": {
+    "inputs": {
+      "guide_size": 512,
+      "guide_size_for": true,
+      "max_size": 1024,
+      "seed": [
+        "73",
+        0
+      ],
+      "steps": 30,
+      "cfg": [
+        "25",
+        0
+      ],
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "denoise": 0.4,
+      "feather": 7,
+      "noise_mask": true,
+      "force_inpaint": true,
+      "bbox_threshold": 0.5,
+      "bbox_dilation": 10,
+      "bbox_crop_factor": 3,
+      "sam_detection_hint": "center-1",
+      "sam_dilation": -4,
+      "sam_threshold": 0.93,
+      "sam_bbox_expansion": 0,
+      "sam_mask_hint_threshold": 0.7,
+      "sam_mask_hint_use_negative": "False",
+      "drop_size": 10,
+      "wildcard": "",
+      "cycle": 1,
+      "inpaint_model": false,
+      "noise_mask_feather": 20,
+      "tiled_encode": false,
+      "tiled_decode": false,
+      "image": [
+        "71",
+        0
+      ],
+      "model": [
+        "37",
+        0
+      ],
+      "clip": [
+        "37",
+        1
+      ],
+      "vae": [
+        "83",
+        2
+      ],
+      "positive": [
+        "105",
+        0
+      ],
+      "negative": [
+        "102",
+        0
+      ],
+      "bbox_detector": [
+        "62",
+        0
+      ]
+    },
+    "class_type": "FaceDetailer",
+    "_meta": {
+      "title": "FaceDetailer"
+    }
+  },
+  "93": {
+    "inputs": {
+      "path": "",
+      "mapping": [
+        "108",
+        0
+      ],
+      "image_lora_mapping": "",
+      "lora_mapping": "",
+      "seed": [
+        "73",
+        0
+      ],
+      "tag_delim": "/",
+      "text_delim": ",",
+      "video_delim": ",",
+      "weighting_mode": "uniform",
+      "weight_scale": 1
+    },
+    "class_type": "BranchingWildcardNode",
+    "_meta": {
+      "title": "Branching Wildcard"
+    }
+  },
+  "99": {
+    "inputs": {
+      "value1": 768,
+      "value2": 1360
+    },
+    "class_type": "SeargeIntegerPair",
+    "_meta": {
+      "title": "WIDTH/HEIGHT"
+    }
+  },
+  "102": {
+    "inputs": {
+      "conditioning_to_strength": 0.53,
+      "conditioning_to": [
+        "28",
+        0
+      ],
+      "conditioning_from": [
+        "27",
+        0
+      ]
+    },
+    "class_type": "ConditioningAverage",
+    "_meta": {
+      "title": "ConditioningAverage"
+    }
+  },
+  "105": {
+    "inputs": {
+      "conditioning_to_strength": 1,
+      "conditioning_to": [
+        "29",
+        0
+      ],
+      "conditioning_from": [
+        "30",
+        0
+      ]
+    },
+    "class_type": "ConditioningAverage",
+    "_meta": {
+      "title": "ConditioningAverage"
+    }
+  },
+  "108": {
+    "inputs": {
+      "text": ""
+    },
+    "class_type": "Text Multiline",
+    "_meta": {
+      "title": "Text Multiline"
+    }
+  },
+  "109": {
+    "inputs": {
+      "filename_prefix": "char/2nd/char_2025-12-04",
+      "images": [
+        "86",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image"
+    }
+  },
+  "201": {
+    "inputs": {
+      "latent": "StoryBoard/latent_00001_.latent"
+    },
+    "class_type": "LoadLatent",
+    "_meta": {
+      "title": "Load Latent (from step 1)"
+    }
+  }
+}

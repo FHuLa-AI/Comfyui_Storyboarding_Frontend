@@ -1,0 +1,383 @@
+{
+  "14": {
+    "inputs": {
+      "width": [
+        "99",
+        0
+      ],
+      "height": [
+        "99",
+        1
+      ],
+      "batch_size": 1
+    },
+    "class_type": "EmptyLatentImage",
+    "_meta": {
+      "title": "Empty Latent Image"
+    }
+  },
+  "18": {
+    "inputs": {
+      "detail_amount": 0.2,
+      "start": 0.35,
+      "end": 0.75,
+      "bias": 0.7,
+      "exponent": 1,
+      "start_offset": 0,
+      "end_offset": 0,
+      "fade": 0,
+      "smooth": true,
+      "cfg_scale_override": 0,
+      "sampler": [
+        "20",
+        0
+      ]
+    },
+    "class_type": "DetailDaemonSamplerNode",
+    "_meta": {
+      "title": "Detail Daemon Sampler"
+    }
+  },
+  "19": {
+    "inputs": {
+      "cfg": [
+        "25",
+        0
+      ],
+      "model": [
+        "37",
+        0
+      ],
+      "positive": [
+        "105",
+        0
+      ],
+      "negative": [
+        "102",
+        0
+      ]
+    },
+    "class_type": "CFGGuider",
+    "_meta": {
+      "title": "CFGGuider"
+    }
+  },
+  "20": {
+    "inputs": {
+      "sampler_name": "dpmpp_2m"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "KSamplerSelect"
+    }
+  },
+  "23": {
+    "inputs": {
+      "samples": [
+        "96",
+        0
+      ],
+      "vae": [
+        "83",
+        2
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "25": {
+    "inputs": {
+      "float": 7
+    },
+    "class_type": "Cfg Literal",
+    "_meta": {
+      "title": "Cfg Literal"
+    }
+  },
+  "27": {
+    "inputs": {
+      "text": "worst_quality, bad_quality, poorly_detailed, extra_fingers, malformed_hands, deformed_feet,futa,",
+      "token_normalization": "none",
+      "weight_interpretation": "comfy",
+      "clip": [
+        "37",
+        1
+      ]
+    },
+    "class_type": "BNK_CLIPTextEncodeAdvanced",
+    "_meta": {
+      "title": "Negative from"
+    }
+  },
+  "28": {
+    "inputs": {
+      "text": "worst_quality, bad_quality, poorly_detailed, extra_fingers, malformed_hands, deformed_feet,futa,",
+      "token_normalization": "none",
+      "weight_interpretation": "comfy",
+      "clip": [
+        "37",
+        1
+      ]
+    },
+    "class_type": "BNK_CLIPTextEncodeAdvanced",
+    "_meta": {
+      "title": "Negative to"
+    }
+  },
+  "29": {
+    "inputs": {
+      "text": [
+        "93",
+        1
+      ],
+      "token_normalization": "length+mean",
+      "weight_interpretation": "comfy",
+      "clip": [
+        "37",
+        1
+      ]
+    },
+    "class_type": "BNK_CLIPTextEncodeAdvanced",
+    "_meta": {
+      "title": "Positive to"
+    }
+  },
+  "30": {
+    "inputs": {
+      "text": "",
+      "token_normalization": "length+mean",
+      "weight_interpretation": "comfy",
+      "clip": [
+        "37",
+        1
+      ]
+    },
+    "class_type": "BNK_CLIPTextEncodeAdvanced",
+    "_meta": {
+      "title": "Positive from"
+    }
+  },
+  "34": {
+    "inputs": {
+      "stop_at_clip_layer": -2,
+      "clip": [
+        "83",
+        1
+      ]
+    },
+    "class_type": "CLIPSetLastLayer",
+    "_meta": {
+      "title": "CLIP Set Last Layer"
+    }
+  },
+  "35": {
+    "inputs": {
+      "scheduler": "karras",
+      "steps": 30,
+      "denoise": 1,
+      "model": [
+        "83",
+        0
+      ]
+    },
+    "class_type": "BasicScheduler",
+    "_meta": {
+      "title": "BasicScheduler"
+    }
+  },
+  "37": {
+    "inputs": {
+      "model": [
+        "83",
+        0
+      ],
+      "clip": [
+        "34",
+        0
+      ],
+      "lora_stack": [
+        "93",
+        3
+      ]
+    },
+    "class_type": "CR Apply LoRA Stack",
+    "_meta": {
+      "title": "\ud83d\udc8a CR Apply LoRA Stack"
+    }
+  },
+  "73": {
+    "inputs": {
+      "anything": [
+        "82",
+        0
+      ]
+    },
+    "class_type": "easy cleanGpuUsed",
+    "_meta": {
+      "title": "Clean VRAM Used"
+    }
+  },
+  "82": {
+    "inputs": {
+      "seed": -1
+    },
+    "class_type": "Seed (rgthree)",
+    "_meta": {
+      "title": "Seed (rgthree)"
+    }
+  },
+  "83": {
+    "inputs": {
+      "ckpt_name": "illustrious\\illustrij_v13.safetensors"
+    },
+    "class_type": "CheckpointLoaderSimple",
+    "_meta": {
+      "title": "Load Checkpoint"
+    }
+  },
+  "93": {
+    "inputs": {
+      "path": "",
+      "mapping": [
+        "108",
+        0
+      ],
+      "image_lora_mapping": "",
+      "lora_mapping": "",
+      "seed": [
+        "73",
+        0
+      ],
+      "tag_delim": "/",
+      "text_delim": ",",
+      "video_delim": ",",
+      "weighting_mode": "uniform",
+      "weight_scale": 1
+    },
+    "class_type": "BranchingWildcardNode",
+    "_meta": {
+      "title": "Branching Wildcard"
+    }
+  },
+  "96": {
+    "inputs": {
+      "noise": [
+        "111",
+        0
+      ],
+      "guider": [
+        "19",
+        0
+      ],
+      "sampler": [
+        "18",
+        0
+      ],
+      "sigmas": [
+        "35",
+        0
+      ],
+      "latent_image": [
+        "14",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "SamplerCustomAdvanced"
+    }
+  },
+  "99": {
+    "inputs": {
+      "value1": 768,
+      "value2": 1360
+    },
+    "class_type": "SeargeIntegerPair",
+    "_meta": {
+      "title": "WIDTH/HEIGHT"
+    }
+  },
+  "102": {
+    "inputs": {
+      "conditioning_to_strength": 0.53,
+      "conditioning_to": [
+        "28",
+        0
+      ],
+      "conditioning_from": [
+        "27",
+        0
+      ]
+    },
+    "class_type": "ConditioningAverage",
+    "_meta": {
+      "title": "ConditioningAverage"
+    }
+  },
+  "105": {
+    "inputs": {
+      "conditioning_to_strength": 1,
+      "conditioning_to": [
+        "29",
+        0
+      ],
+      "conditioning_from": [
+        "30",
+        0
+      ]
+    },
+    "class_type": "ConditioningAverage",
+    "_meta": {
+      "title": "ConditioningAverage"
+    }
+  },
+  "108": {
+    "inputs": {
+      "text": ""
+    },
+    "class_type": "Text Multiline",
+    "_meta": {
+      "title": "Text Multiline"
+    }
+  },
+  "110": {
+    "inputs": {
+      "filename_prefix": "char/1st/char_2025-12-04",
+      "images": [
+        "23",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image"
+    }
+  },
+  "111": {
+    "inputs": {
+      "noise_seed": [
+        "82",
+        0
+      ]
+    },
+    "class_type": "RandomNoise",
+    "_meta": {
+      "title": "RandomNoise"
+    }
+  },
+  "200": {
+    "inputs": {
+      "filename_prefix": "StoryBoard/latent",
+      "samples": [
+        "96",
+        0
+      ]
+    },
+    "class_type": "SaveLatent",
+    "_meta": {
+      "title": "Save Latent (for refinement)"
+    }
+  }
+}

@@ -1,0 +1,624 @@
+{
+  "84": {
+    "inputs": {
+      "clip_name": "t5\\umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "type": "wan",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Load CLIP"
+    }
+  },
+  "90": {
+    "inputs": {
+      "vae_name": "wan_2.1_vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE"
+    }
+  },
+  "371": {
+    "inputs": {
+      "image": "example.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Image"
+    }
+  },
+  "589": {
+    "inputs": {
+      "value": 0.5
+    },
+    "class_type": "easy float",
+    "_meta": {
+      "title": "Frame size in megapixels"
+    }
+  },
+  "745": {
+    "inputs": {
+      "image": "example.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Image"
+    }
+  },
+  "858": {
+    "inputs": {
+      "steps_total": 1,
+      "refiner_step": 1,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple"
+    },
+    "class_type": "KSampler Config (rgthree)",
+    "_meta": {
+      "title": "KSampler Config (rgthree)"
+    }
+  },
+  "977": {
+    "inputs": {
+      "unet_name": "Wan\\wan22EnhancedNSFWCameraPrompt_nsfwFASTMOVEV2Q8H.gguf"
+    },
+    "class_type": "UnetLoaderGGUF",
+    "_meta": {
+      "title": "Unet Loader (GGUF)"
+    }
+  },
+  "978": {
+    "inputs": {
+      "unet_name": "Wan\\wan22EnhancedNSFWCameraPrompt_nsfwFASTMOVEV2Q8L.gguf"
+    },
+    "class_type": "UnetLoaderGGUF",
+    "_meta": {
+      "title": "Unet Loader (GGUF)"
+    }
+  },
+  "979": {
+    "inputs": {
+      "lora_name": "WAN\\lcm\\wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors",
+      "strength_model": 1,
+      "model": [
+        "1397",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "Load LoRA"
+    }
+  },
+  "980": {
+    "inputs": {
+      "lora_name": "WAN\\lcm\\Wan_2_2_I2V_A14B_HIGH_lightx2v_4step_lora_v1030_rank_64_bf16.safetensors",
+      "strength_model": 1,
+      "model": [
+        "1395",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "Load LoRA"
+    }
+  },
+  "981": {
+    "inputs": {
+      "lora_name": "WAN\\control\\SVI_Wan2.2-I2V-A14B_high_noise_lora_v2.0_pro.safetensors",
+      "strength_model": 1,
+      "model": [
+        "980",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "Load LoRA"
+    }
+  },
+  "982": {
+    "inputs": {
+      "lora_name": "WAN\\control\\SVI_Wan2.2-I2V-A14B_low_noise_lora_v2.0_pro.safetensors",
+      "strength_model": 1,
+      "model": [
+        "979",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "Load LoRA"
+    }
+  },
+  "1376": {
+    "inputs": {
+      "text": [
+        "1381:653",
+        0
+      ]
+    },
+    "class_type": "ShowText|pysssss",
+    "_meta": {
+      "title": "Duration in Seconds"
+    }
+  },
+  "1377": {
+    "inputs": {
+      "text": [
+        "1381:1334",
+        0
+      ]
+    },
+    "class_type": "ShowText|pysssss",
+    "_meta": {
+      "title": "Total Frames"
+    }
+  },
+  "1387": {
+    "inputs": {
+      "frame_rate": [
+        "1381:669",
+        0
+      ],
+      "loop_count": 0,
+      "filename_prefix": "Video_SVI_PRO/Wan22_SVI_Pro_Low_Fps",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 19,
+      "save_metadata": false,
+      "trim_to_audio": false,
+      "pingpong": false,
+      "save_output": true,
+      "images": [
+        "193:192",
+        0
+      ]
+    },
+    "class_type": "VHS_VideoCombine",
+    "_meta": {
+      "title": "Video Combine 🎥🅥🅗🅢"
+    }
+  },
+  "1395": {
+    "inputs": {
+      "unet_name": "DasiwaWAN22I2V14BTruevision_boundbiteHighV10.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Diffusion Model"
+    }
+  },
+  "1397": {
+    "inputs": {
+      "unet_name": "DasiwaWAN22I2V14BTruevision_boundbiteLowV10.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Diffusion Model"
+    }
+  },
+  "315:300": {
+    "inputs": {
+      "value": 1
+    },
+    "class_type": "easy int",
+    "_meta": {
+      "title": "High steps"
+    }
+  },
+  "315:301": {
+    "inputs": {
+      "value": 3
+    },
+    "class_type": "easy int",
+    "_meta": {
+      "title": "Low steps"
+    }
+  },
+  "193:344": {
+    "inputs": {
+      "seed": 1077290900372528
+    },
+    "class_type": "Seed (rgthree)",
+    "_meta": {
+      "title": "Seed (rgthree)"
+    }
+  },
+  "1381:648": {
+    "inputs": {
+      "value": 16
+    },
+    "class_type": "easy int",
+    "_meta": {
+      "title": "Int"
+    }
+  },
+  "193:182": {
+    "inputs": {
+      "text": "色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走",
+      "clip": [
+        "84",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP Text Encode (Prompt)"
+    }
+  },
+  "193:152": {
+    "inputs": {
+      "text": "",
+      "clip": [
+        "84",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP Text Encode (Positive Prompt)"
+    }
+  },
+  "193:387": {
+    "inputs": {
+      "upscale_method": "lanczos",
+      "megapixels": [
+        "589",
+        0
+      ],
+      "resolution_steps": 16,
+      "image": [
+        "745",
+        0
+      ]
+    },
+    "class_type": "ImageScaleToTotalPixels",
+    "_meta": {
+      "title": "ImageScaleToTotalPixels"
+    }
+  },
+  "315:314": {
+    "inputs": {
+      "expression": "a+b",
+      "a": [
+        "315:300",
+        0
+      ],
+      "b": [
+        "315:301",
+        0
+      ]
+    },
+    "class_type": "MathExpression|pysssss",
+    "_meta": {
+      "title": "Math Expression 🐍"
+    }
+  },
+  "1381:669": {
+    "inputs": {
+      "a": [
+        "1381:648",
+        0
+      ]
+    },
+    "class_type": "CM_IntToFloat",
+    "_meta": {
+      "title": "IntToFloat"
+    }
+  },
+  "193:385": {
+    "inputs": {
+      "pixels": [
+        "193:387",
+        0
+      ],
+      "vae": [
+        "90",
+        0
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "VAE Encode"
+    }
+  },
+  "193:391": {
+    "inputs": {
+      "image": [
+        "193:387",
+        0
+      ]
+    },
+    "class_type": "GetImageSize+",
+    "_meta": {
+      "title": "🔧 Get Image Size"
+    }
+  },
+  "193:388": {
+    "inputs": {
+      "width": [
+        "193:391",
+        0
+      ],
+      "height": [
+        "193:391",
+        1
+      ],
+      "interpolation": "nearest",
+      "method": "fill / crop",
+      "condition": "always",
+      "multiple_of": 0,
+      "image": [
+        "371",
+        0
+      ]
+    },
+    "class_type": "ImageResize+",
+    "_meta": {
+      "title": "🔧 Image Resize"
+    }
+  },
+  "193:384": {
+    "inputs": {
+      "pixels": [
+        "193:388",
+        0
+      ],
+      "vae": [
+        "90",
+        0
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "VAE Encode"
+    }
+  },
+  "193:286": {
+    "inputs": {
+      "length": 41,
+      "use_end_samples": 1,
+      "motion_latent_count": 1,
+      "positive": [
+        "193:152",
+        0
+      ],
+      "negative": [
+        "193:182",
+        0
+      ],
+      "prev_samples": [
+        "193:385",
+        0
+      ],
+      "anchor_samples": [
+        "193:385",
+        0
+      ],
+      "end_samples": [
+        "193:384",
+        0
+      ]
+    },
+    "class_type": "WanImageToVideoSVIProFLF",
+    "_meta": {
+      "title": "WanImageToVideoSVIProFLF"
+    }
+  },
+  "193:340": {
+    "inputs": {
+      "add_noise": "enable",
+      "noise_seed": [
+        "193:344",
+        0
+      ],
+      "steps": [
+        "315:314",
+        0
+      ],
+      "cfg": 1,
+      "sampler_name": [
+        "858",
+        3
+      ],
+      "scheduler": [
+        "858",
+        4
+      ],
+      "start_at_step": 0,
+      "end_at_step": [
+        "315:300",
+        0
+      ],
+      "return_with_leftover_noise": "enable",
+      "model": [
+        "981",
+        0
+      ],
+      "positive": [
+        "193:286",
+        0
+      ],
+      "negative": [
+        "193:286",
+        1
+      ],
+      "latent_image": [
+        "193:286",
+        2
+      ]
+    },
+    "class_type": "KSamplerAdvanced",
+    "_meta": {
+      "title": "KSampler (Advanced)"
+    }
+  },
+  "193:347": {
+    "inputs": {
+      "add_noise": "disable",
+      "noise_seed": 0,
+      "steps": [
+        "315:314",
+        0
+      ],
+      "cfg": 1,
+      "sampler_name": [
+        "858",
+        3
+      ],
+      "scheduler": [
+        "858",
+        4
+      ],
+      "start_at_step": [
+        "315:300",
+        0
+      ],
+      "end_at_step": 10000,
+      "return_with_leftover_noise": "disable",
+      "model": [
+        "982",
+        0
+      ],
+      "positive": [
+        "193:286",
+        0
+      ],
+      "negative": [
+        "193:286",
+        1
+      ],
+      "latent_image": [
+        "193:340",
+        0
+      ]
+    },
+    "class_type": "KSamplerAdvanced",
+    "_meta": {
+      "title": "KSampler (Advanced)"
+    }
+  },
+  "193:1015": {
+    "inputs": {
+      "purge_cache": true,
+      "purge_models": true,
+      "anything": [
+        "193:340",
+        0
+      ]
+    },
+    "class_type": "LayerUtility: PurgeVRAM",
+    "_meta": {
+      "title": "LayerUtility: Purge VRAM"
+    }
+  },
+  "193:1013": {
+    "inputs": {
+      "purge_cache": true,
+      "purge_models": true,
+      "anything": [
+        "193:347",
+        0
+      ]
+    },
+    "class_type": "LayerUtility: PurgeVRAM",
+    "_meta": {
+      "title": "LayerUtility: Purge VRAM"
+    }
+  },
+  "193:207": {
+    "inputs": {
+      "slots_to_cut": 1,
+      "latents": [
+        "193:347",
+        0
+      ]
+    },
+    "class_type": "WanCutLastSlot",
+    "_meta": {
+      "title": "WanCutLastSlot"
+    }
+  },
+  "193:192": {
+    "inputs": {
+      "tile_size": 512,
+      "overlap": 64,
+      "temporal_size": 1000,
+      "temporal_overlap": 8,
+      "samples": [
+        "193:207",
+        0
+      ],
+      "vae": [
+        "90",
+        0
+      ]
+    },
+    "class_type": "VAEDecodeTiled",
+    "_meta": {
+      "title": "VAE Decode (Tiled)"
+    }
+  },
+  "1381:651": {
+    "inputs": {
+      "images": [
+        "193:192",
+        0
+      ]
+    },
+    "class_type": "VHS_GetImageCount",
+    "_meta": {
+      "title": "Get Image Count 🎥🅥🅗🅢"
+    }
+  },
+  "1381:1334": {
+    "inputs": {
+      "prefix": "",
+      "suffix": "",
+      "input": [
+        "1381:651",
+        0
+      ]
+    },
+    "class_type": "SomethingToString",
+    "_meta": {
+      "title": "Something To String"
+    }
+  },
+  "1381:652": {
+    "inputs": {
+      "expression": "a/b",
+      "a": [
+        "1381:651",
+        0
+      ],
+      "b": [
+        "1381:648",
+        0
+      ]
+    },
+    "class_type": "MathExpression|pysssss",
+    "_meta": {
+      "title": "Math Expression 🐍"
+    }
+  },
+  "1381:653": {
+    "inputs": {
+      "prefix": "",
+      "suffix": "",
+      "input": [
+        "1381:652",
+        1
+      ]
+    },
+    "class_type": "SomethingToString",
+    "_meta": {
+      "title": "Something To String"
+    }
+  }
+}

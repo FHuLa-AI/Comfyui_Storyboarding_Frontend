@@ -1,0 +1,948 @@
+{
+  "clip_loader": {
+    "inputs": {
+      "clip_name": "t5\\umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "type": "wan",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Load CLIP"
+    }
+  },
+  "vae_loader": {
+    "inputs": {
+      "vae_name": "wan_2.1_vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE"
+    }
+  },
+  "megapixels": {
+    "inputs": {
+      "value": 0.5
+    },
+    "class_type": "easy float",
+    "_meta": {
+      "title": "Frame size in megapixels"
+    }
+  },
+  "high_steps": {
+    "inputs": {
+      "value": 1
+    },
+    "class_type": "easy int",
+    "_meta": {
+      "title": "High steps"
+    }
+  },
+  "low_steps": {
+    "inputs": {
+      "value": 3
+    },
+    "class_type": "easy int",
+    "_meta": {
+      "title": "Low steps"
+    }
+  },
+  "total_steps": {
+    "inputs": {
+      "expression": "a+b",
+      "a": [
+        "high_steps",
+        0
+      ],
+      "b": [
+        "low_steps",
+        0
+      ]
+    },
+    "class_type": "MathExpression|pysssss",
+    "_meta": {
+      "title": "Total steps"
+    }
+  },
+  "ksampler_config": {
+    "inputs": {
+      "steps_total": 4,
+      "refiner_step": 1,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple"
+    },
+    "class_type": "KSampler Config (rgthree)",
+    "_meta": {
+      "title": "KSampler Config"
+    }
+  },
+  "unet_high": {
+    "inputs": {
+      "unet_name": "DasiwaWAN22I2V14BTruevision_boundbiteHighV10.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Diffusion Model (High Noise)"
+    }
+  },
+  "lcm_lora_for_high": {
+    "inputs": {
+      "lora_name": "WAN\\lcm\\wan2.2_t2v_A14b_high_noise_lora_rank64_lightx2v_4step_1217.safetensors",
+      "strength_model": 1,
+      "model": [
+        "unet_high",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "LCM LoRA for High Path"
+    }
+  },
+  "svi_lora_high": {
+    "inputs": {
+      "lora_name": "WAN\\control\\SVI_Wan2.2-I2V-A14B_high_noise_lora_v2.0_pro.safetensors",
+      "strength_model": 1,
+      "model": [
+        "lcm_lora_for_high",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "SVI LoRA High Noise"
+    }
+  },
+  "unet_low": {
+    "inputs": {
+      "unet_name": "DasiwaWAN22I2V14BTruevision_boundbiteLowV10.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Diffusion Model (Low Noise)"
+    }
+  },
+  "lcm_lora_for_low": {
+    "inputs": {
+      "lora_name": "WAN\\lcm\\Wan21_I2V_14B_lightx2v_cfg_step_distill_lora_rank64.safetensors",
+      "strength_model": 1,
+      "model": [
+        "unet_low",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "LCM LoRA for Low Path"
+    }
+  },
+  "svi_lora_low": {
+    "inputs": {
+      "lora_name": "WAN\\control\\SVI_Wan2.2-I2V-A14B_low_noise_lora_v2.0_pro.safetensors",
+      "strength_model": 1,
+      "model": [
+        "lcm_lora_for_low",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "SVI LoRA Low Noise"
+    }
+  },
+  "fps_int": {
+    "inputs": {
+      "value": 16
+    },
+    "class_type": "easy int",
+    "_meta": {
+      "title": "Frame Rate (int)"
+    }
+  },
+  "fps_float": {
+    "inputs": {
+      "a": [
+        "fps_int",
+        0
+      ]
+    },
+    "class_type": "CM_IntToFloat",
+    "_meta": {
+      "title": "Frame Rate (float)"
+    }
+  },
+  "s0_load_anchor": {
+    "inputs": {
+      "image": "shot_A.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Seg 0: Load Anchor"
+    }
+  },
+  "s0_scale_anchor": {
+    "inputs": {
+      "upscale_method": "lanczos",
+      "megapixels": [
+        "megapixels",
+        0
+      ],
+      "resolution_steps": 16,
+      "image": [
+        "s0_load_anchor",
+        0
+      ]
+    },
+    "class_type": "ImageScaleToTotalPixels",
+    "_meta": {
+      "title": "Seg 0: Scale Anchor"
+    }
+  },
+  "s0_get_size": {
+    "inputs": {
+      "image": [
+        "s0_scale_anchor",
+        0
+      ]
+    },
+    "class_type": "GetImageSize+",
+    "_meta": {
+      "title": "Seg 0: Get Size"
+    }
+  },
+  "s0_vae_anchor": {
+    "inputs": {
+      "pixels": [
+        "s0_scale_anchor",
+        0
+      ],
+      "vae": [
+        "vae_loader",
+        0
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "Seg 0: VAE Encode Anchor"
+    }
+  },
+  "s0_load_end": {
+    "inputs": {
+      "image": "shot_B.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Seg 0: Load End"
+    }
+  },
+  "s0_resize_end": {
+    "inputs": {
+      "width": [
+        "s0_get_size",
+        0
+      ],
+      "height": [
+        "s0_get_size",
+        1
+      ],
+      "interpolation": "nearest",
+      "method": "fill / crop",
+      "condition": "always",
+      "multiple_of": 0,
+      "image": [
+        "s0_load_end",
+        0
+      ]
+    },
+    "class_type": "ImageResize+",
+    "_meta": {
+      "title": "Seg 0: Resize End"
+    }
+  },
+  "s0_vae_end": {
+    "inputs": {
+      "pixels": [
+        "s0_resize_end",
+        0
+      ],
+      "vae": [
+        "vae_loader",
+        0
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "Seg 0: VAE Encode End"
+    }
+  },
+  "s0_pos": {
+    "inputs": {
+      "text": "Walking through a forest",
+      "clip": [
+        "clip_loader",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Seg 0: Positive"
+    }
+  },
+  "s0_neg": {
+    "inputs": {
+      "text": "\u8272\u8c03\u8273\u4e3d\uff0c\u8fc7\u66dd\uff0c\u9759\u6001\uff0c\u7ec6\u8282\u6a21\u7cca\u4e0d\u6e05\uff0c\u5b57\u5e55\uff0c\u98ce\u683c\uff0c\u4f5c\u54c1\uff0c\u753b\u4f5c\uff0c\u753b\u9762\uff0c\u9759\u6b62\uff0c\u6574\u4f53\u53d1\u7070\uff0c\u6700\u5dee\u8d28\u91cf\uff0c\u4f4e\u8d28\u91cf\uff0cJPEG\u538b\u7f29\u6b8b\u7559\uff0c\u4e11\u964b\u7684\uff0c\u6b8b\u7f3a\u7684\uff0c\u591a\u4f59\u7684\u624b\u6307\uff0c\u753b\u5f97\u4e0d\u597d\u7684\u624b\u90e8\uff0c\u753b\u5f97\u4e0d\u597d\u7684\u8138\u90e8\uff0c\u7578\u5f62\u7684\uff0c\u6bc1\u5bb9\u7684\uff0c\u5f62\u6001\u7578\u5f62\u7684\u80a2\u4f53\uff0c\u624b\u6307\u878d\u5408\uff0c\u9759\u6b62\u4e0d\u52a8\u7684\u753b\u9762\uff0c\u6742\u4e71\u7684\u80cc\u666f\uff0c\u4e09\u6761\u817f\uff0c\u80cc\u666f\u4eba\u5f88\u591a\uff0c\u5012\u7740\u8d70",
+      "clip": [
+        "clip_loader",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Seg 0: Negative"
+    }
+  },
+  "s0_svi": {
+    "inputs": {
+      "length": 41,
+      "use_end_samples": 1,
+      "motion_latent_count": 0,
+      "positive": [
+        "s0_pos",
+        0
+      ],
+      "negative": [
+        "s0_neg",
+        0
+      ],
+      "anchor_samples": [
+        "s0_vae_anchor",
+        0
+      ],
+      "prev_samples": [
+        "s0_vae_anchor",
+        0
+      ],
+      "end_samples": [
+        "s0_vae_end",
+        0
+      ]
+    },
+    "class_type": "WanImageToVideoSVIProFLF",
+    "_meta": {
+      "title": "Seg 0: WanSVIProFLF"
+    }
+  },
+  "s0_seed": {
+    "inputs": {
+      "seed": 42
+    },
+    "class_type": "Seed (rgthree)",
+    "_meta": {
+      "title": "Seg 0: Seed"
+    }
+  },
+  "s0_ksamp_high": {
+    "inputs": {
+      "add_noise": "enable",
+      "noise_seed": [
+        "s0_seed",
+        0
+      ],
+      "steps": [
+        "total_steps",
+        0
+      ],
+      "cfg": 1,
+      "sampler_name": [
+        "ksampler_config",
+        3
+      ],
+      "scheduler": [
+        "ksampler_config",
+        4
+      ],
+      "start_at_step": 0,
+      "end_at_step": [
+        "high_steps",
+        0
+      ],
+      "return_with_leftover_noise": "enable",
+      "model": [
+        "svi_lora_high",
+        0
+      ],
+      "positive": [
+        "s0_svi",
+        0
+      ],
+      "negative": [
+        "s0_svi",
+        1
+      ],
+      "latent_image": [
+        "s0_svi",
+        2
+      ]
+    },
+    "class_type": "KSamplerAdvanced",
+    "_meta": {
+      "title": "Seg 0: KSampler High"
+    }
+  },
+  "s0_purge_high": {
+    "inputs": {
+      "purge_cache": true,
+      "purge_models": true,
+      "anything": [
+        "s0_ksamp_high",
+        0
+      ]
+    },
+    "class_type": "LayerUtility: PurgeVRAM",
+    "_meta": {
+      "title": "Seg 0: Purge High"
+    }
+  },
+  "s0_ksamp_low": {
+    "inputs": {
+      "add_noise": "disable",
+      "noise_seed": 0,
+      "steps": [
+        "total_steps",
+        0
+      ],
+      "cfg": 1,
+      "sampler_name": [
+        "ksampler_config",
+        3
+      ],
+      "scheduler": [
+        "ksampler_config",
+        4
+      ],
+      "start_at_step": [
+        "high_steps",
+        0
+      ],
+      "end_at_step": 10000,
+      "return_with_leftover_noise": "disable",
+      "model": [
+        "svi_lora_low",
+        0
+      ],
+      "positive": [
+        "s0_svi",
+        0
+      ],
+      "negative": [
+        "s0_svi",
+        1
+      ],
+      "latent_image": [
+        "s0_ksamp_high",
+        0
+      ]
+    },
+    "class_type": "KSamplerAdvanced",
+    "_meta": {
+      "title": "Seg 0: KSampler Low"
+    }
+  },
+  "s0_purge_low": {
+    "inputs": {
+      "purge_cache": true,
+      "purge_models": true,
+      "anything": [
+        "s0_ksamp_low",
+        0
+      ]
+    },
+    "class_type": "LayerUtility: PurgeVRAM",
+    "_meta": {
+      "title": "Seg 0: Purge Low"
+    }
+  },
+  "s0_cut": {
+    "inputs": {
+      "slots_to_cut": 1,
+      "latents": [
+        "s0_ksamp_low",
+        0
+      ]
+    },
+    "class_type": "WanCutLastSlot",
+    "_meta": {
+      "title": "Seg 0: Cut Last Slot"
+    }
+  },
+  "s0_decode": {
+    "inputs": {
+      "tile_size": 512,
+      "overlap": 64,
+      "temporal_size": 1000,
+      "temporal_overlap": 8,
+      "samples": [
+        "s0_cut",
+        0
+      ],
+      "vae": [
+        "vae_loader",
+        0
+      ]
+    },
+    "class_type": "VAEDecodeTiled",
+    "_meta": {
+      "title": "Seg 0: VAE Decode"
+    }
+  },
+  "s1_load_anchor": {
+    "inputs": {
+      "image": "shot_B.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Seg 1: Load Anchor"
+    }
+  },
+  "s1_scale_anchor": {
+    "inputs": {
+      "upscale_method": "lanczos",
+      "megapixels": [
+        "megapixels",
+        0
+      ],
+      "resolution_steps": 16,
+      "image": [
+        "s1_load_anchor",
+        0
+      ]
+    },
+    "class_type": "ImageScaleToTotalPixels",
+    "_meta": {
+      "title": "Seg 1: Scale Anchor"
+    }
+  },
+  "s1_get_size": {
+    "inputs": {
+      "image": [
+        "s1_scale_anchor",
+        0
+      ]
+    },
+    "class_type": "GetImageSize+",
+    "_meta": {
+      "title": "Seg 1: Get Size"
+    }
+  },
+  "s1_vae_anchor": {
+    "inputs": {
+      "pixels": [
+        "s1_scale_anchor",
+        0
+      ],
+      "vae": [
+        "vae_loader",
+        0
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "Seg 1: VAE Encode Anchor"
+    }
+  },
+  "s1_load_end": {
+    "inputs": {
+      "image": "shot_C.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Seg 1: Load End"
+    }
+  },
+  "s1_resize_end": {
+    "inputs": {
+      "width": [
+        "s1_get_size",
+        0
+      ],
+      "height": [
+        "s1_get_size",
+        1
+      ],
+      "interpolation": "nearest",
+      "method": "fill / crop",
+      "condition": "always",
+      "multiple_of": 0,
+      "image": [
+        "s1_load_end",
+        0
+      ]
+    },
+    "class_type": "ImageResize+",
+    "_meta": {
+      "title": "Seg 1: Resize End"
+    }
+  },
+  "s1_vae_end": {
+    "inputs": {
+      "pixels": [
+        "s1_resize_end",
+        0
+      ],
+      "vae": [
+        "vae_loader",
+        0
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "Seg 1: VAE Encode End"
+    }
+  },
+  "s1_pos": {
+    "inputs": {
+      "text": "Arriving at a clearing",
+      "clip": [
+        "clip_loader",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Seg 1: Positive"
+    }
+  },
+  "s1_neg": {
+    "inputs": {
+      "text": "\u8272\u8c03\u8273\u4e3d\uff0c\u8fc7\u66dd\uff0c\u9759\u6001\uff0c\u7ec6\u8282\u6a21\u7cca\u4e0d\u6e05\uff0c\u5b57\u5e55\uff0c\u98ce\u683c\uff0c\u4f5c\u54c1\uff0c\u753b\u4f5c\uff0c\u753b\u9762\uff0c\u9759\u6b62\uff0c\u6574\u4f53\u53d1\u7070\uff0c\u6700\u5dee\u8d28\u91cf\uff0c\u4f4e\u8d28\u91cf\uff0cJPEG\u538b\u7f29\u6b8b\u7559\uff0c\u4e11\u964b\u7684\uff0c\u6b8b\u7f3a\u7684\uff0c\u591a\u4f59\u7684\u624b\u6307\uff0c\u753b\u5f97\u4e0d\u597d\u7684\u624b\u90e8\uff0c\u753b\u5f97\u4e0d\u597d\u7684\u8138\u90e8\uff0c\u7578\u5f62\u7684\uff0c\u6bc1\u5bb9\u7684\uff0c\u5f62\u6001\u7578\u5f62\u7684\u80a2\u4f53\uff0c\u624b\u6307\u878d\u5408\uff0c\u9759\u6b62\u4e0d\u52a8\u7684\u753b\u9762\uff0c\u6742\u4e71\u7684\u80cc\u666f\uff0c\u4e09\u6761\u817f\uff0c\u80cc\u666f\u4eba\u5f88\u591a\uff0c\u5012\u7740\u8d70",
+      "clip": [
+        "clip_loader",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Seg 1: Negative"
+    }
+  },
+  "s1_svi": {
+    "inputs": {
+      "length": 41,
+      "use_end_samples": 1,
+      "motion_latent_count": 1,
+      "positive": [
+        "s1_pos",
+        0
+      ],
+      "negative": [
+        "s1_neg",
+        0
+      ],
+      "anchor_samples": [
+        "s1_vae_anchor",
+        0
+      ],
+      "prev_samples": [
+        "s0_cut",
+        0
+      ],
+      "end_samples": [
+        "s1_vae_end",
+        0
+      ]
+    },
+    "class_type": "WanImageToVideoSVIProFLF",
+    "_meta": {
+      "title": "Seg 1: WanSVIProFLF"
+    }
+  },
+  "s1_seed": {
+    "inputs": {
+      "seed": 43
+    },
+    "class_type": "Seed (rgthree)",
+    "_meta": {
+      "title": "Seg 1: Seed"
+    }
+  },
+  "s1_ksamp_high": {
+    "inputs": {
+      "add_noise": "enable",
+      "noise_seed": [
+        "s1_seed",
+        0
+      ],
+      "steps": [
+        "total_steps",
+        0
+      ],
+      "cfg": 1,
+      "sampler_name": [
+        "ksampler_config",
+        3
+      ],
+      "scheduler": [
+        "ksampler_config",
+        4
+      ],
+      "start_at_step": 0,
+      "end_at_step": [
+        "high_steps",
+        0
+      ],
+      "return_with_leftover_noise": "enable",
+      "model": [
+        "svi_lora_high",
+        0
+      ],
+      "positive": [
+        "s1_svi",
+        0
+      ],
+      "negative": [
+        "s1_svi",
+        1
+      ],
+      "latent_image": [
+        "s1_svi",
+        2
+      ]
+    },
+    "class_type": "KSamplerAdvanced",
+    "_meta": {
+      "title": "Seg 1: KSampler High"
+    }
+  },
+  "s1_purge_high": {
+    "inputs": {
+      "purge_cache": true,
+      "purge_models": true,
+      "anything": [
+        "s1_ksamp_high",
+        0
+      ]
+    },
+    "class_type": "LayerUtility: PurgeVRAM",
+    "_meta": {
+      "title": "Seg 1: Purge High"
+    }
+  },
+  "s1_ksamp_low": {
+    "inputs": {
+      "add_noise": "disable",
+      "noise_seed": 0,
+      "steps": [
+        "total_steps",
+        0
+      ],
+      "cfg": 1,
+      "sampler_name": [
+        "ksampler_config",
+        3
+      ],
+      "scheduler": [
+        "ksampler_config",
+        4
+      ],
+      "start_at_step": [
+        "high_steps",
+        0
+      ],
+      "end_at_step": 10000,
+      "return_with_leftover_noise": "disable",
+      "model": [
+        "svi_lora_low",
+        0
+      ],
+      "positive": [
+        "s1_svi",
+        0
+      ],
+      "negative": [
+        "s1_svi",
+        1
+      ],
+      "latent_image": [
+        "s1_ksamp_high",
+        0
+      ]
+    },
+    "class_type": "KSamplerAdvanced",
+    "_meta": {
+      "title": "Seg 1: KSampler Low"
+    }
+  },
+  "s1_purge_low": {
+    "inputs": {
+      "purge_cache": true,
+      "purge_models": true,
+      "anything": [
+        "s1_ksamp_low",
+        0
+      ]
+    },
+    "class_type": "LayerUtility: PurgeVRAM",
+    "_meta": {
+      "title": "Seg 1: Purge Low"
+    }
+  },
+  "s1_cut": {
+    "inputs": {
+      "slots_to_cut": 1,
+      "latents": [
+        "s1_ksamp_low",
+        0
+      ]
+    },
+    "class_type": "WanCutLastSlot",
+    "_meta": {
+      "title": "Seg 1: Cut Last Slot"
+    }
+  },
+  "s1_decode": {
+    "inputs": {
+      "tile_size": 512,
+      "overlap": 64,
+      "temporal_size": 1000,
+      "temporal_overlap": 8,
+      "samples": [
+        "s1_cut",
+        0
+      ],
+      "vae": [
+        "vae_loader",
+        0
+      ]
+    },
+    "class_type": "VAEDecodeTiled",
+    "_meta": {
+      "title": "Seg 1: VAE Decode"
+    }
+  },
+  "batch_1": {
+    "inputs": {
+      "image1": [
+        "s0_decode",
+        0
+      ],
+      "image2": [
+        "s1_decode",
+        0
+      ]
+    },
+    "class_type": "ImageBatch",
+    "_meta": {
+      "title": "Batch segs 0..1"
+    }
+  },
+  "video_output": {
+    "inputs": {
+      "frame_rate": [
+        "fps_float",
+        0
+      ],
+      "loop_count": 0,
+      "filename_prefix": "Video_SVI_PRO/Wan22_SVI_Chain",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 19,
+      "save_metadata": false,
+      "trim_to_audio": false,
+      "pingpong": false,
+      "save_output": true,
+      "images": [
+        "batch_1",
+        0
+      ]
+    },
+    "class_type": "VHS_VideoCombine",
+    "_meta": {
+      "title": "Video Output"
+    }
+  },
+  "frame_count": {
+    "inputs": {
+      "images": [
+        "batch_1",
+        0
+      ]
+    },
+    "class_type": "VHS_GetImageCount",
+    "_meta": {
+      "title": "Get Frame Count"
+    }
+  },
+  "frame_count_str": {
+    "inputs": {
+      "prefix": "",
+      "suffix": "",
+      "input": [
+        "frame_count",
+        0
+      ]
+    },
+    "class_type": "SomethingToString",
+    "_meta": {
+      "title": "Total Frames"
+    }
+  },
+  "duration_calc": {
+    "inputs": {
+      "expression": "a/b",
+      "a": [
+        "frame_count",
+        0
+      ],
+      "b": [
+        "fps_int",
+        0
+      ]
+    },
+    "class_type": "MathExpression|pysssss",
+    "_meta": {
+      "title": "Duration calc"
+    }
+  },
+  "duration_str": {
+    "inputs": {
+      "prefix": "",
+      "suffix": "",
+      "input": [
+        "duration_calc",
+        1
+      ]
+    },
+    "class_type": "SomethingToString",
+    "_meta": {
+      "title": "Duration in Seconds"
+    }
+  },
+  "show_frames": {
+    "inputs": {
+      "text_0": "",
+      "text": [
+        "frame_count_str",
+        0
+      ]
+    },
+    "class_type": "ShowText|pysssss",
+    "_meta": {
+      "title": "Total Frames"
+    }
+  },
+  "show_duration": {
+    "inputs": {
+      "text_0": "",
+      "text": [
+        "duration_str",
+        0
+      ]
+    },
+    "class_type": "ShowText|pysssss",
+    "_meta": {
+      "title": "Duration in Seconds"
+    }
+  }
+}

@@ -1,0 +1,1042 @@
+{
+  "3": {
+    "inputs": {
+      "detail_amount": 0.3,
+      "start": 0.3,
+      "end": 0.8,
+      "bias": 0.6,
+      "exponent": 1,
+      "start_offset": 0,
+      "end_offset": 0,
+      "fade": 0,
+      "smooth": true,
+      "cfg_scale_override": 0,
+      "sampler": [
+        "20",
+        0
+      ]
+    },
+    "class_type": "DetailDaemonSamplerNode",
+    "_meta": {
+      "title": "Detail Daemon Sampler"
+    }
+  },
+  "5": {
+    "inputs": {
+      "scheduler": "karras",
+      "steps": 40,
+      "denoise": 0.6,
+      "model": [
+        "52",
+        0
+      ]
+    },
+    "class_type": "BasicScheduler",
+    "_meta": {
+      "title": "BasicScheduler"
+    }
+  },
+  "11": {
+    "inputs": {
+      "upscale_method": "nearest-exact",
+      "scale_by": 1.2,
+      "samples": [
+        "96",
+        0
+      ]
+    },
+    "class_type": "LatentUpscaleBy",
+    "_meta": {
+      "title": "Upscale Latent By"
+    }
+  },
+  "14": {
+    "inputs": {
+      "width": [
+        "99",
+        0
+      ],
+      "height": [
+        "99",
+        1
+      ],
+      "batch_size": 1
+    },
+    "class_type": "EmptyLatentImage",
+    "_meta": {
+      "title": "Empty Latent Image"
+    }
+  },
+  "18": {
+    "inputs": {
+      "detail_amount": 0.20000000000000004,
+      "start": 0.3500000000000001,
+      "end": 0.75,
+      "bias": 0.7000000000000001,
+      "exponent": 1,
+      "start_offset": 0,
+      "end_offset": 0,
+      "fade": 0,
+      "smooth": true,
+      "cfg_scale_override": 0,
+      "sampler": [
+        "20",
+        0
+      ]
+    },
+    "class_type": "DetailDaemonSamplerNode",
+    "_meta": {
+      "title": "Detail Daemon Sampler"
+    }
+  },
+  "19": {
+    "inputs": {
+      "cfg": [
+        "25",
+        0
+      ],
+      "model": [
+        "52",
+        0
+      ],
+      "positive": [
+        "105",
+        0
+      ],
+      "negative": [
+        "102",
+        0
+      ]
+    },
+    "class_type": "CFGGuider",
+    "_meta": {
+      "title": "CFGGuider"
+    }
+  },
+  "20": {
+    "inputs": {
+      "sampler_name": "dpmpp_2m"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "KSamplerSelect"
+    }
+  },
+  "23": {
+    "inputs": {
+      "samples": [
+        "96",
+        0
+      ],
+      "vae": [
+        "83",
+        2
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "24": {
+    "inputs": {
+      "noise": [
+        "26",
+        0
+      ],
+      "guider": [
+        "60",
+        0
+      ],
+      "sampler": [
+        "3",
+        0
+      ],
+      "sigmas": [
+        "5",
+        0
+      ],
+      "latent_image": [
+        "11",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "SamplerCustomAdvanced"
+    }
+  },
+  "25": {
+    "inputs": {
+      "float": 7
+    },
+    "class_type": "Cfg Literal",
+    "_meta": {
+      "title": "Cfg Literal"
+    }
+  },
+  "26": {
+    "inputs": {
+      "noise_seed": [
+        "73",
+        0
+      ]
+    },
+    "class_type": "RandomNoise",
+    "_meta": {
+      "title": "RandomNoise"
+    }
+  },
+  "27": {
+    "inputs": {
+      "text": "worst_quality, bad_quality, poorly_detailed, extra_fingers, malformed_hands, deformed_feet,futa,",
+      "token_normalization": "none",
+      "weight_interpretation": "comfy",
+      "clip": [
+        "52",
+        1
+      ]
+    },
+    "class_type": "BNK_CLIPTextEncodeAdvanced",
+    "_meta": {
+      "title": "Negative from"
+    }
+  },
+  "28": {
+    "inputs": {
+      "text": "worst_quality, bad_quality, poorly_detailed, extra_fingers, malformed_hands, deformed_feet,futa,",
+      "token_normalization": "none",
+      "weight_interpretation": "comfy",
+      "clip": [
+        "52",
+        1
+      ]
+    },
+    "class_type": "BNK_CLIPTextEncodeAdvanced",
+    "_meta": {
+      "title": "Negative to"
+    }
+  },
+  "29": {
+    "inputs": {
+      "text": [
+        "76",
+        0
+      ],
+      "token_normalization": "length+mean",
+      "weight_interpretation": "comfy",
+      "clip": [
+        "52",
+        1
+      ]
+    },
+    "class_type": "BNK_CLIPTextEncodeAdvanced",
+    "_meta": {
+      "title": "Positive to"
+    }
+  },
+  "30": {
+    "inputs": {
+      "text": "",
+      "token_normalization": "length+mean",
+      "weight_interpretation": "comfy",
+      "clip": [
+        "52",
+        1
+      ]
+    },
+    "class_type": "BNK_CLIPTextEncodeAdvanced",
+    "_meta": {
+      "title": "Positive from"
+    }
+  },
+  "34": {
+    "inputs": {
+      "stop_at_clip_layer": -2,
+      "clip": [
+        "83",
+        1
+      ]
+    },
+    "class_type": "CLIPSetLastLayer",
+    "_meta": {
+      "title": "CLIP Set Last Layer"
+    }
+  },
+  "35": {
+    "inputs": {
+      "scheduler": "karras",
+      "steps": 30,
+      "denoise": 1,
+      "model": [
+        "83",
+        0
+      ]
+    },
+    "class_type": "BasicScheduler",
+    "_meta": {
+      "title": "BasicScheduler"
+    }
+  },
+  "37": {
+    "inputs": {
+      "model": [
+        "83",
+        0
+      ],
+      "clip": [
+        "34",
+        0
+      ],
+      "lora_stack": [
+        "93",
+        3
+      ]
+    },
+    "class_type": "CR Apply LoRA Stack",
+    "_meta": {
+      "title": "💊 CR Apply LoRA Stack"
+    }
+  },
+  "40": {
+    "inputs": {
+      "upscale_factor": 1.4000000000000001,
+      "steps": 1,
+      "temp_prefix": "",
+      "step_mode": "simple",
+      "pixels": [
+        "86",
+        0
+      ],
+      "upscaler": [
+        "97",
+        0
+      ],
+      "vae": [
+        "83",
+        2
+      ]
+    },
+    "class_type": "IterativeImageUpscale",
+    "_meta": {
+      "title": "Iterative Upscale (Image)"
+    }
+  },
+  "45": {
+    "inputs": {
+      "model_name": "4x_foolhardy_Remacri.pth"
+    },
+    "class_type": "UpscaleModelLoader",
+    "_meta": {
+      "title": "Load Upscale Model"
+    }
+  },
+  "49": {
+    "inputs": {
+      "lora_stack": [
+        "93",
+        3
+      ]
+    },
+    "class_type": "LoRA Stack to String converter",
+    "_meta": {
+      "title": "LoRA Stack to String converter"
+    }
+  },
+  "50": {
+    "inputs": {
+      "text_0": "walking,.at home,indoors, small_bathroom, clawfoot_tub, candles, fluffy_towels, wooden_shelf, potted_plant, soft_warm_light, cozy_relaxing_space",
+      "text": [
+        "92",
+        1
+      ]
+    },
+    "class_type": "ShowText|pysssss",
+    "_meta": {
+      "title": "Show Text 🐍"
+    }
+  },
+  "51": {
+    "inputs": {
+      "text_0": "masterpiece, best quality, amazing quality, very aesthetic, absurdres, newest.,official style, blurry background,,full body in frame,,view from side,,1BOY,DEMON,BASKETBALL_JERSEY,",
+      "text": [
+        "93",
+        1
+      ]
+    },
+    "class_type": "ShowText|pysssss",
+    "_meta": {
+      "title": "Show Text 🐍"
+    }
+  },
+  "52": {
+    "inputs": {
+      "lora_stack": [
+        "92",
+        3
+      ],
+      "model": [
+        "37",
+        0
+      ],
+      "optional_clip": [
+        "37",
+        1
+      ]
+    },
+    "class_type": "easy loraStackApply",
+    "_meta": {
+      "title": "Easy Apply LoraStack"
+    }
+  },
+  "56": {
+    "inputs": {
+      "lora_stack": [
+        "92",
+        3
+      ]
+    },
+    "class_type": "LoRA Stack to String converter",
+    "_meta": {
+      "title": "LoRA Stack to String converter"
+    }
+  },
+  "60": {
+    "inputs": {
+      "cfg": [
+        "25",
+        0
+      ],
+      "model": [
+        "52",
+        0
+      ],
+      "positive": [
+        "105",
+        0
+      ],
+      "negative": [
+        "102",
+        0
+      ]
+    },
+    "class_type": "CFGGuider",
+    "_meta": {
+      "title": "CFGGuider"
+    }
+  },
+  "61": {
+    "inputs": {
+      "model_name": "bbox/hand_yolov8n.pt"
+    },
+    "class_type": "UltralyticsDetectorProvider",
+    "_meta": {
+      "title": "UltralyticsDetectorProvider"
+    }
+  },
+  "62": {
+    "inputs": {
+      "model_name": "bbox/face_yolov8n_v2.pt"
+    },
+    "class_type": "UltralyticsDetectorProvider",
+    "_meta": {
+      "title": "UltralyticsDetectorProvider"
+    }
+  },
+  "69": {
+    "inputs": {
+      "samples": [
+        "24",
+        0
+      ],
+      "vae": [
+        "83",
+        2
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "71": {
+    "inputs": {
+      "guide_size": 512,
+      "guide_size_for": true,
+      "max_size": 1024,
+      "seed": [
+        "73",
+        0
+      ],
+      "steps": 30,
+      "cfg": [
+        "25",
+        0
+      ],
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "denoise": 0.4,
+      "feather": 7,
+      "noise_mask": true,
+      "force_inpaint": true,
+      "bbox_threshold": 0.5,
+      "bbox_dilation": 10,
+      "bbox_crop_factor": 3,
+      "sam_detection_hint": "center-1",
+      "sam_dilation": -4,
+      "sam_threshold": 0.93,
+      "sam_bbox_expansion": 0,
+      "sam_mask_hint_threshold": 0.7,
+      "sam_mask_hint_use_negative": "False",
+      "drop_size": 10,
+      "wildcard": "",
+      "cycle": 1,
+      "inpaint_model": false,
+      "noise_mask_feather": 20,
+      "tiled_encode": false,
+      "tiled_decode": false,
+      "image": [
+        "69",
+        0
+      ],
+      "model": [
+        "52",
+        0
+      ],
+      "clip": [
+        "52",
+        1
+      ],
+      "vae": [
+        "83",
+        2
+      ],
+      "positive": [
+        "105",
+        0
+      ],
+      "negative": [
+        "102",
+        0
+      ],
+      "bbox_detector": [
+        "61",
+        0
+      ]
+    },
+    "class_type": "FaceDetailer",
+    "_meta": {
+      "title": "HandDetailer"
+    }
+  },
+  "73": {
+    "inputs": {
+      "anything": [
+        "82",
+        0
+      ]
+    },
+    "class_type": "easy cleanGpuUsed",
+    "_meta": {
+      "title": "Clean VRAM Used"
+    }
+  },
+  "75": {
+    "inputs": {
+      "text_0": "HAPPY",
+      "text": [
+        "93",
+        2
+      ]
+    },
+    "class_type": "ShowText|pysssss",
+    "_meta": {
+      "title": "Show Text 🐍"
+    }
+  },
+  "76": {
+    "inputs": {
+      "separator": "",
+      "text1": [
+        "51",
+        0
+      ],
+      "text2": [
+        "50",
+        0
+      ]
+    },
+    "class_type": "CR Text Concatenate",
+    "_meta": {
+      "title": "🔤 CR Text Concatenate"
+    }
+  },
+  "77": {
+    "inputs": {
+      "text_0": "walking",
+      "text": [
+        "92",
+        2
+      ]
+    },
+    "class_type": "ShowText|pysssss",
+    "_meta": {
+      "title": "Show Text 🐍"
+    }
+  },
+  "79": {
+    "inputs": {
+      "filename_prefix": "char/3rd/char_2025-12-01",
+      "images": [
+        "87",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image"
+    }
+  },
+  "82": {
+    "inputs": {
+      "seed": -1
+    },
+    "class_type": "Seed (rgthree)",
+    "_meta": {
+      "title": "Seed (rgthree)"
+    }
+  },
+  "83": {
+    "inputs": {
+      "ckpt_name": "illustrious\\rustoriousIL_v10.safetensors"
+    },
+    "class_type": "CheckpointLoaderSimple",
+    "_meta": {
+      "title": "Load Checkpoint"
+    }
+  },
+  "85": {
+    "inputs": {
+      "text": [
+        "49",
+        0
+      ]
+    },
+    "class_type": "ShowText|pysssss",
+    "_meta": {
+      "title": "Show Text 🐍"
+    }
+  },
+  "86": {
+    "inputs": {
+      "guide_size": 512,
+      "guide_size_for": true,
+      "max_size": 1024,
+      "seed": [
+        "73",
+        0
+      ],
+      "steps": 30,
+      "cfg": [
+        "25",
+        0
+      ],
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "denoise": 0.4,
+      "feather": 7,
+      "noise_mask": true,
+      "force_inpaint": true,
+      "bbox_threshold": 0.5,
+      "bbox_dilation": 10,
+      "bbox_crop_factor": 3,
+      "sam_detection_hint": "center-1",
+      "sam_dilation": -4,
+      "sam_threshold": 0.93,
+      "sam_bbox_expansion": 0,
+      "sam_mask_hint_threshold": 0.7,
+      "sam_mask_hint_use_negative": "False",
+      "drop_size": 10,
+      "wildcard": "",
+      "cycle": 1,
+      "inpaint_model": false,
+      "noise_mask_feather": 20,
+      "tiled_encode": false,
+      "tiled_decode": false,
+      "image": [
+        "71",
+        0
+      ],
+      "model": [
+        "52",
+        0
+      ],
+      "clip": [
+        "52",
+        1
+      ],
+      "vae": [
+        "83",
+        2
+      ],
+      "positive": [
+        "105",
+        0
+      ],
+      "negative": [
+        "102",
+        0
+      ],
+      "bbox_detector": [
+        "62",
+        0
+      ]
+    },
+    "class_type": "FaceDetailer",
+    "_meta": {
+      "title": "FaceDetailer"
+    }
+  },
+  "87": {
+    "inputs": {
+      "guide_size": 512,
+      "guide_size_for": true,
+      "max_size": 1024,
+      "seed": [
+        "73",
+        0
+      ],
+      "steps": 30,
+      "cfg": [
+        "25",
+        0
+      ],
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "denoise": 0.35000000000000003,
+      "feather": 7,
+      "noise_mask": true,
+      "force_inpaint": true,
+      "bbox_threshold": 0.5,
+      "bbox_dilation": 10,
+      "bbox_crop_factor": 3,
+      "sam_detection_hint": "center-1",
+      "sam_dilation": -4,
+      "sam_threshold": 0.93,
+      "sam_bbox_expansion": 0,
+      "sam_mask_hint_threshold": 0.7,
+      "sam_mask_hint_use_negative": "False",
+      "drop_size": 10,
+      "wildcard": "",
+      "cycle": 1,
+      "inpaint_model": false,
+      "noise_mask_feather": 20,
+      "tiled_encode": false,
+      "tiled_decode": false,
+      "image": [
+        "40",
+        0
+      ],
+      "model": [
+        "52",
+        0
+      ],
+      "clip": [
+        "52",
+        1
+      ],
+      "vae": [
+        "83",
+        2
+      ],
+      "positive": [
+        "105",
+        0
+      ],
+      "negative": [
+        "102",
+        0
+      ],
+      "bbox_detector": [
+        "62",
+        0
+      ]
+    },
+    "class_type": "FaceDetailer",
+    "_meta": {
+      "title": "FaceDetailer"
+    }
+  },
+  "88": {
+    "inputs": {
+      "path": [
+        "93",
+        0
+      ],
+      "mapping": [
+        "95",
+        0
+      ],
+      "image_lora_mapping": "",
+      "lora_mapping": "",
+      "seed": [
+        "73",
+        0
+      ],
+      "tag_delim": "/",
+      "text_delim": "",
+      "video_delim": "",
+      "weighting_mode": "uniform",
+      "weight_scale": 1
+    },
+    "class_type": "BranchingWildcardNode",
+    "_meta": {
+      "title": "Branching Wildcard"
+    }
+  },
+  "90": {
+    "inputs": {
+      "text": [
+        "56",
+        0
+      ]
+    },
+    "class_type": "ShowText|pysssss",
+    "_meta": {
+      "title": "Show Text 🐍"
+    }
+  },
+  "92": {
+    "inputs": {
+      "path": [
+        "93",
+        0
+      ],
+      "mapping": [
+        "95",
+        0
+      ],
+      "image_lora_mapping": "",
+      "lora_mapping": "",
+      "seed": [
+        "73",
+        0
+      ],
+      "tag_delim": "/",
+      "text_delim": "",
+      "video_delim": "",
+      "weighting_mode": "uniform",
+      "weight_scale": 1
+    },
+    "class_type": "BranchingWildcardNode",
+    "_meta": {
+      "title": "Branching Wildcard"
+    }
+  },
+  "93": {
+    "inputs": {
+      "path": "*/style1",
+      "mapping": "Styles:masterpiece, best quality, amazing quality, very aesthetic, absurdres, newest.>style1:official style, blurry background,|nostyle\n\nstyle1|nostyle>Full|portrait|negative|iso|diorama\n\nFull:full body in frame,|portrait:portrait shot,|negative:negative space,|iso:isometric,:isometric view.|diorama:diorama,:diorama view.>side|high|dutch|below|pov\n\nside:view from side,|high:high angle, view from above,|dutch:dutch angle,|below:low angle, view from below,|pov:pov,>tc\n\ntc:1BOY,DEMON,BASKETBALL_JERSEY,:HAPPY>walking",
+      "image_lora_mapping": "",
+      "lora_mapping": "",
+      "seed": [
+        "73",
+        0
+      ],
+      "tag_delim": "/",
+      "text_delim": ",",
+      "video_delim": ",",
+      "weighting_mode": "uniform",
+      "weight_scale": 1
+    },
+    "class_type": "BranchingWildcardNode",
+    "_meta": {
+      "title": "Branching Wildcard"
+    }
+  },
+  "95": {
+    "inputs": {
+      "text": "walking:walking,:walking>none\n\nnone:.:>end::\n\nend>home|eldorado\n\nhome:at home,>cozy_living_room:indoors, living_room, fireplace, sofa, warm_lighting, wooden_floor, blanket, cushions, cozy, soft_glow|fireplace_corner:indoors, fireplace, armchair, rug, stacked_firewood, warm_lighting, mug_on_table, books, soft_shadows, cozy_atmosphere|window_reading_nook:indoors, bay_window, window_seat, pillows, blanket, books, potted_plants, soft_daylight, wooden_frame, cozy_corner|country_kitchen:indoors, rustic_kitchen, wooden_table, hanging_utensils, ceramic_mugs, stove, warm_light, checkered_tablecloth, vegetables_on_counter, cozy_home|midnight_bedroom:indoors, bedroom, warm_lighting, fairy_lights, fluffy_duvet, pillows, wooden_bedframe, curtain, nightstand_lamp, cozy_mood|attic_library:indoors, attic, bookshelves, slanted_ceiling, wooden_beams, armchair, reading_lamp, scattered_books, rug, dust_motes|sunlit_dining_room:indoors, dining_room, large_window, wooden_table, chairs, table_runner, houseplants, morning_sunlight, warm_tones, cozy_family_space|home_office_nook:indoors, small_desk, laptop, desk_lamp, bulletin_board, books, potted_plant, cushioned_chair, warm_lighting, cozy_workspace|craft_room:indoors, craft_table, sewing_machine, yarn_balls, fabric_stacks, shelves, warm_light, wooden_floor, organized_clutter, cozy_hobby_space|tea_corner:indoors, low_table, floor_cushions, teapot, teacups, tatami_mat, shoji_window, soft_lighting, potted_plant, calming_cozy_space|indoor_garden_room:indoors, sunroom, large_windows, many_plants, hanging_planters, wicker_chair, cushions, soft_daylight, wooden_floor, cozy_green_space|music_room:indoors, wooden_floor, upright_piano, guitar_on_stand, sheet_music, rug, warm_lighting, cushioned_stool, framed_pictures, cozy_studio|hallway_entry:indoors, entryway, coat_rack, shoe_shelf, umbrella_stand, rug, warm_ceiling_light, wooden_door, mirror, welcoming_cozy_home|rainy_window_lounge:indoors, sofa, blanket, large_window, rain_on_glass, warm_lamp_light, books_on_table, mug_of_tea, soft_cushions, cozy_rainy_day|loft_living_space:indoors, loft, exposed_beams, couch, low_table, string_lights, bookshelf, rug, warm_ambient_light, cozy_open_room|cottage_bedroom:indoors, cottage_interior, wooden_walls, patchwork_quilt, bedside_lamp, lace_curtains, small_window, potted_flower, cozy_rustic_feel|kitchen_breakfast_nook:indoors, corner_table, bench_seating, cushions, window_light, coffee_cups, pastries_on_plate, small_vase, cozy_morning_scene|sofa_tv_corner:indoors, living_room_corner, sofa, throw_blanket, cushions, tv_stand, game_console, warm_floor_lamp, small_plants, cozy_evening_vibes|bathroom_retreat:indoors, small_bathroom, clawfoot_tub, candles, fluffy_towels, wooden_shelf, potted_plant, soft_warm_light, cozy_relaxing_space|balcony_hideaway:outdoors, small_balcony, string_lights, folding_chair, blanket, pillows, potted_plants, low_table, evening_sky, cozy_outdoor_nook\n\neldorado:tropical,,>jungle_river_path:jungle, river, stone_path, tropical_forest, overgrown_ruins, hanging_vines, bright_green_foliage, mist, adventure, fantasy, vibrant_colors|hidden_cenote:cave_entrance, turquoise_water, waterfall, jungle, mossy_rocks, sunbeam, reflective_pool, mysterious, fantasy_landscape|golden_city_gate:ancient_city, stone_gate, golden_ornaments, carved_pillars, jungle_background, warm_sunlight, fantasy_architecture, grand_entrance, adventure|grand_temple_plaza:stone_temple, pyramid_temple, wide_plaza, stone_tiles, golden_statues, torches, jungle_cliffs, ceremonial_architecture, epic_scale, fantasy_city|sacred_ball_court:stone_court, tall_walls, stone_rings, engraved_carvings, jungle_vines, dust_particles, late_afternoon_light, ancient_sports_field, mesoamerican_style|market_street:stone_street, colorful_canopies, wooden_stalls, pottery, fruit_baskets, hanging_fabrics, bustling_market, warm_light, fantasy_town, jungle_city|cliffside_overlook:steep_cliff, distant_city_of_gold, jungle_valley, winding_river, dramatic_clouds, golden_sunlight, cinematic_view, epic_landscape|jungle_waterfall_basin:large_waterfall, jungle_pool, spray_mist, mossy_boulders, tangled_roots, shafts_of_light, serene_atmosphere, fantasy_jungle|idol_chamber:underground_chamber, giant_stone_idol, glowing_gems, golden_mask, torchlight, carved_walls, dust_motes, ancient_trap_room, adventure_puzzle|treasure_vault:stone_vault, piles_of_gold, scattered_coins, jeweled_artifacts, ornate_chests, dim_torchlight, dramatic_shadows, fantasy_treasure_room|sun_temple_summit:temple_rooftop, altar, stone_observatory, golden_disc, panoramic_view, sunrise_glow, clouds_below, sacred_place, epic_scene|hidden_jungle_bridge:rope_bridge, deep_gorge, thick_jungle, river_far_below, misty_depths, cinematic_perspective, adventure_setting|harbor_docks:stone_docks, wooden_boats, jungle_river, rope_moorings, carved_piers, warm_evening_light, trade_port, fantasy_harbor|festival_plaza:city_plaza, hanging_banners, flower_petals, bonfires, drums, dancing_silhouettes, lantern_glow, night_festival, vibrant_colors|sacred_cenote_temple:round_pool, stepped_stone_walls, vine_draped_temple, floating_petals, offerings, soft_ambient_light, mystical_atmosphere|jaguar_statue_courtyard:stone_courtyard, giant_jaguar_statue, glowing_eyes, carved_pedestal, jungle_plants, dramatic_backlight, sacred_guardian|jungle_mist_path:stone_steps, dense_fog, towering_trees, faint_ruins, fireflies, cool_color_palette, mysterious_jungle_trail|observatory_terrace:stone_terrace, carved_calendar_disc, starry_sky, torches, distant_jungle_silhouette, blue_night, mystical_astronomy|rainforest_canyon:high_cliff_walls, narrow_river, hanging_vines, lush_vegetation, diffused_light, cinematic canyon, adventure_landscape|sunlit_gold_courtyard:open_courtyard, polished_stone, gold_inlays, palm_trees, reflecting_pool, bright_sunlight, ornate_archways, regal_fantasy_city\n"
+    },
+    "class_type": "Text Multiline",
+    "_meta": {
+      "title": "Text Multiline"
+    }
+  },
+  "96": {
+    "inputs": {
+      "noise": [
+        "26",
+        0
+      ],
+      "guider": [
+        "19",
+        0
+      ],
+      "sampler": [
+        "18",
+        0
+      ],
+      "sigmas": [
+        "35",
+        0
+      ],
+      "latent_image": [
+        "14",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "SamplerCustomAdvanced"
+    }
+  },
+  "97": {
+    "inputs": {
+      "scale_method": "lanczos",
+      "seed": [
+        "73",
+        0
+      ],
+      "steps": 30,
+      "cfg": [
+        "25",
+        0
+      ],
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "denoise": 0.4,
+      "use_tiled_vae": false,
+      "tile_size": 512,
+      "model": [
+        "52",
+        0
+      ],
+      "vae": [
+        "83",
+        2
+      ],
+      "positive": [
+        "105",
+        0
+      ],
+      "negative": [
+        "102",
+        0
+      ],
+      "upscale_model_opt": [
+        "45",
+        0
+      ]
+    },
+    "class_type": "PixelKSampleUpscalerProvider",
+    "_meta": {
+      "title": "PixelKSampleUpscalerProvider"
+    }
+  },
+  "99": {
+    "inputs": {
+      "value1": 768,
+      "value2": 1360
+    },
+    "class_type": "SeargeIntegerPair",
+    "_meta": {
+      "title": "WIDTH/HEIGHT"
+    }
+  },
+  "102": {
+    "inputs": {
+      "conditioning_to_strength": 0.53,
+      "conditioning_to": [
+        "28",
+        0
+      ],
+      "conditioning_from": [
+        "27",
+        0
+      ]
+    },
+    "class_type": "ConditioningAverage",
+    "_meta": {
+      "title": "ConditioningAverage"
+    }
+  },
+  "104": {
+    "inputs": {
+      "text_0": "masterpiece, best quality, amazing quality, very aesthetic, absurdres, newest.,official style, blurry background,,full body in frame,,view from side,,1BOY,DEMON,BASKETBALL_JERSEY,walking,.at home,indoors, small_bathroom, clawfoot_tub, candles, fluffy_towels, wooden_shelf, potted_plant, soft_warm_light, cozy_relaxing_space",
+      "text": [
+        "76",
+        0
+      ]
+    },
+    "class_type": "ShowText|pysssss",
+    "_meta": {
+      "title": "Show Text 🐍"
+    }
+  },
+  "105": {
+    "inputs": {
+      "conditioning_to_strength": 1,
+      "conditioning_to": [
+        "29",
+        0
+      ],
+      "conditioning_from": [
+        "30",
+        0
+      ]
+    },
+    "class_type": "ConditioningAverage",
+    "_meta": {
+      "title": "ConditioningAverage"
+    }
+  },
+  "107": {
+    "inputs": {
+      "text_0": "Styles/style1/Full/side/tc/walking",
+      "text": [
+        "93",
+        0
+      ]
+    },
+    "class_type": "ShowText|pysssss",
+    "_meta": {
+      "title": "Show Text 🐍"
+    }
+  },
+  "108": {
+    "inputs": {
+      "text": "Styles:masterpiece, best quality, amazing quality, very aesthetic, absurdres, newest.>style1:official style, blurry background,|nostyle\n\nstyle1|nostyle>Full|portrait|negative|iso|diorama\n\nFull:full body in frame,|portrait:portrait shot,|negative:negative space,|iso:isometric,:isometric view.|diorama:diorama,:diorama view.>side|high|dutch|below|pov\n\nside:view from side,|high:high angle, view from above,|dutch:dutch angle,|below:low angle, view from below,|pov:pov,>tc\n\ntc:1BOY,DEMON,BASKETBALL_JERSEY:HAPPY>walking"
+    },
+    "class_type": "Text Multiline",
+    "_meta": {
+      "title": "Text Multiline"
+    }
+  },
+  "109": {
+    "inputs": {
+      "filename_prefix": "char/2nd/char_2025-12-01",
+      "images": [
+        "86",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image"
+    }
+  },
+  "110": {
+    "inputs": {
+      "filename_prefix": "char/1st/char_2025-12-01",
+      "images": [
+        "23",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image"
+    }
+  }
+}

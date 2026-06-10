@@ -1,0 +1,538 @@
+/**
+ * shot-detail.js — Shot detail overlay with preview, editing, and video tools.
+ */
+window.SB = window.SB || {};
+
+// ---- Shot detail overlay ----
+
+SB._showShotDetail = function (shotIdx) {
+    var existing = document.getElementById("shotDetailOverlay");
+    if (existing) existing.remove();
+    // Clear any previous active card highlight
+    document.querySelectorAll(".card-pol--active").forEach(function (el) { el.classList.remove("sb-card--active"); });
+    // Highlight selected card
+    var activeCard = document.querySelector('.card-pol[data-shot-idx="' + shotIdx + '"]');
+    if (activeCard) activeCard.classList.add("sb-card--active");
+
+    var esc = SB.escapeHtml;
+    var shot = SB.state.storyboardShots[shotIdx];
+    if (!shot) return;
+
+    var styles = SB.loadEntities("styles");
+    var characters = SB.loadEntities("characters");
+    var locations = SB.loadEntities("locations");
+    var actions = SB.loadEntities("actions");
+    function find(list, id) { return list.find(function (e) { return e.id === id; }) || null; }
+
+    var style     = find(styles, shot.styleId);
+    var character = find(characters, shot.characterId);
+    var location  = find(locations, shot.locationId);
+    var action    = find(actions, shot.actionId);
+
+    var overlay = document.createElement("div");
+    overlay.id = "shotDetailOverlay";
+    overlay.className = "shot-detail-overlay";
+
+    // Steps data — read from shot.media map
+    var media = shot.media || {};
+    var currentStep = shot._viewStep || 1;
+    var stepUrls = {
+        1: media["1"] ? media["1"].imageUrl : null,
+        2: media["2"] ? media["2"].imageUrl : null,
+        3: media["3"] ? media["3"].imageUrl : null,
+    };
+    var stepVideos = {
+        1: media["1"] ? media["1"].videoUrl : null,
+        2: media["2"] ? media["2"].videoUrl : null,
+        3: media["3"] ? media["3"].videoUrl : null,
+    };
+    var currentStepVideo = stepVideos[currentStep] || null;
+
+    var hasImage = !!stepUrls[1];
+    var detailHtml =
+        '<div class="shot-detail-card">' +
+            /* ---- Full-bleed image area ---- */
+            '<div class="shot-detail-image" id="shotImageArea">' +
+                '<img id="shotMainImage" src="' + esc(SB.resolveImageUrl(stepUrls[currentStep] || stepUrls[1] || '')) + '" alt="" />' +
+                '<canvas id="shotMaskCanvas" width="1" height="1"></canvas>' +
+                '<div class="shot-preview-overlay" id="shotPreviewOverlay" style="display:none;">' +
+                    '<img id="shotPreviewImg" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" />' +
+                    '<span class="shot-preview-label" id="shotPreviewLabel">Generating...</span>' +
+                '</div>' +
+                '<div class="shot-mask-tools" id="shotMaskTools" style="display:none;">' +
+                    '<input type="range" id="shotBrushSize" min="5" max="80" value="30" title="Brush size" />' +
+                    '<button class="btn btn-ghost btn-small btn-icon" id="shotClearMask" title="Clear mask">' + SB.icon("eraser", 14) + '</button>' +
+                '</div>' +
+                /* Video player overlay — hidden by default, shown via Video tab */
+                '<div class="shot-image-video" id="shotImageVideo" style="display:none;">' +
+                    (currentStepVideo
+                        ? '<video src="' + esc(SB.resolveVideoUrl(currentStepVideo)) + '" controls loop></video>'
+                        : '') +
+                '</div>' +
+                '<div class="shot-video-preview shot-image-video-preview" id="shotVideoPreview" style="display:none;">' +
+                    '<img id="shotVideoPreviewImg" alt="Sampler preview" />' +
+                '</div>' +
+                '<div class="shot-video-progress shot-image-video-progress" id="shotVideoProgress" style="display:none;">' +
+                    '<div class="shot-video-progress-label" id="shotVideoProgressLabel">Generating...</div>' +
+                    '<div class="shot-video-progress-track">' +
+                        '<div class="shot-video-progress-fill" id="shotVideoProgressFill"></div>' +
+                    '</div>' +
+                    '<div class="shot-video-progress-pct" id="shotVideoProgressPct"></div>' +
+                '</div>' +
+                /* ── Top-left: close + meta ── */
+                '<button class="shot-detail-close">&times;</button>' +
+                '<div class="shot-detail-meta-overlay">' +
+                    '<span class="shot-detail-label">' + esc(shot.label || "Shot " + (shotIdx + 1)) + '</span>' +
+                    (shot.params && shot.params.seed && shot.params.seed !== -1 ? '<span class="shot-detail-seed">Seed ' + esc(String(shot.params.seed)) + '</span>' : '') +
+                    '<div class="shot-detail-entities">' +
+                        (style     ? '<span class="sb-chip sb-chip--style" title="' + esc(style.name) + '">' + esc(style.tag) + '</span>' : '') +
+                        (character ? '<span class="sb-chip sb-chip--char" title="' + esc(character.name) + '">' + esc(character.tag) + '</span>' : '') +
+                        (action    ? '<span class="sb-chip sb-chip--action" title="' + esc(action.name) + '">' + esc(action.tag) + '</span>' : '') +
+                        (location  ? '<span class="sb-chip sb-chip--loc" title="' + esc(location.name) + '">' + esc(location.tag) + '</span>' : '') +
+                    '</div>' +
+                '</div>' +
+                /* ── Top-right: tool tab icons ── */
+                '<div class="shot-detail-tabs">' +
+                    '<button class="shot-tab-btn" data-tab="video" title="Video (LTX)">' + SB.icon("video", 16) + '</button>' +
+                    '<button class="shot-tab-btn" data-tab="edit" title="Edit">' + SB.icon("paintbrush", 16) + '</button>' +
+                    '<button class="shot-tab-btn" data-tab="camera" title="3D Camera">' + SB.icon("camera", 16) + '</button>' +
+                '</div>' +
+                /* ── Bottom: video toggle + steps + action buttons ── */
+                (currentStepVideo
+                    ? '<div class="shot-media-toggle" id="shotMediaToggle">' +
+                        '<button class="smt-btn smt-btn--active" data-media="image" title="Image">' + SB.icon("image", 14) + '</button>' +
+                        '<button class="smt-btn" data-media="video" title="Video">' + SB.icon("play", 14) + '</button>' +
+                      '</div>'
+                    : '') +
+                '<div class="shot-detail-steps">' +
+                    '<button class="shot-step-btn shot-step-btn--redo" data-action="regenerate" title="Regenerate">' + SB.icon("refresh-cw", 14) + '</button>' +
+                    [1, 2, 3].map(function (n) {
+                        var active = n === currentStep ? " active" : "";
+                        var avail = stepUrls[n] ? "" : " disabled";
+                        var labels = { 1: "Base", 2: "Refine", 3: "Upscale" };
+                        return '<button class="shot-step-btn' + active + avail + '" data-step="' + n + '"' +
+                            (n === 3 && !stepUrls[2] ? ' disabled' : '') + '>' + labels[n] + '</button>';
+                    }).join("") +
+                '</div>' +
+                /* ── Slide-up drawer: tool panels ── */
+                '<div class="shot-drawer" id="shotDrawer" style="display:none;">' +
+                    '<div class="shot-drawer-handle" id="shotDrawerHandle"></div>' +
+                    /* ---- Video controls ---- */
+                    '<div class="shot-tab-content" id="shotTabVideo" style="display:none;">' +
+                        '<label class="shot-field-label">Keywords</label>' +
+                        '<textarea id="shotVideoKeywords" rows="2" placeholder="Duration, theme, style, speech direction..."' + (!hasImage ? ' disabled' : '') + '>' + esc(shot._videoKeywords || SB._buildVideoKeywords(shot)) + '</textarea>' +
+                        '<div class="shot-field-row">' +
+                            '<button class="btn btn-primary btn-small" data-action="generate-prompt"' + (!hasImage ? ' disabled' : '') + '>' + SB.icon("wand", 14) + ' Prompt</button>' +
+                            '<span class="shot-video-status" id="shotVideoStatus"></span>' +
+                        '</div>' +
+                        '<div class="shot-video-generated" id="shotVideoGenerated" style="display:none;">' +
+                            '<label class="shot-field-label">LTX Prompt <small>(edit if needed)</small></label>' +
+                            '<textarea id="shotVideoPromptText" rows="4"></textarea>' +
+                            '<div class="shot-field-row">' +
+                                '<button class="btn btn-primary btn-small" data-action="accept-generate">' + SB.icon("play", 14) + ' Video</button>' +
+                                '<button class="btn btn-ghost btn-small btn-icon" data-action="regenerate-prompt" title="Redo prompt">' + SB.icon("refresh-cw", 14) + '</button>' +
+                            '</div>' +
+                        '</div>' +
+                    '</div>' +
+                    /* ---- Edit controls ---- */
+                    '<div class="shot-tab-content" id="shotTabEdit" style="display:none;">' +
+                        '<div class="shot-detail-edit-modes">' +
+                            '<button class="btn btn-ghost btn-small shot-edit-mode-btn active" data-edit-mode="instruct" title="Instruct Edit">' + SB.icon("wand", 14) + '</button>' +
+                            '<button class="btn btn-ghost btn-small shot-edit-mode-btn" data-edit-mode="colorpaint" title="Color Paint">' + SB.icon("paintbrush", 14) + '</button>' +
+                            '<button class="btn btn-ghost btn-small shot-edit-mode-btn" data-edit-mode="outpaint" title="Outpaint">' + SB.icon("layout", 14) + '</button>' +
+                            '<button class="btn btn-ghost btn-small shot-edit-mode-btn" data-edit-mode="inpaint" title="Mask Inpaint">' + SB.icon("eraser", 14) + '</button>' +
+                            '<button class="btn btn-ghost btn-small shot-edit-mode-btn" data-edit-mode="sam" title="SAM Segment">' + SB.icon("grid", 14) + '</button>' +
+                            '<button class="btn btn-ghost btn-small shot-edit-mode-btn" data-edit-mode="rmbg" title="Remove BG">' + SB.icon("layers", 14) + '</button>' +
+                            '<button class="btn btn-ghost btn-small shot-edit-mode-btn" data-edit-mode="style" title="Style Transfer">' + SB.icon("image", 14) + '</button>' +
+                        '</div>' +
+                        '<div class="shot-edit-panel" id="shotEditPanel"></div>' +
+                    '</div>' +
+                    /* ---- 3D Camera controls ---- */
+                    '<div class="shot-tab-content" id="shotTabCamera" style="display:none;">' +
+                        '<div class="camera-sub-tabs">' +
+                            '<button class="camera-sub-tab active" data-camtab="3d">3D Camera</button>' +
+                            '<button class="camera-sub-tab" data-camtab="sliders">Sliders</button>' +
+                        '</div>' +
+                        '<div class="camera-panel" id="camera3dPanel">' +
+                            '<div class="camera-viewport-wrap" id="camera3dViewport"></div>' +
+                            '<div class="camera-status-text" id="camera3dStatus">No camera movement</div>' +
+                        '</div>' +
+                        '<div class="camera-panel" id="cameraSliderPanel" style="display:none;">' +
+                            '<div class="camera-angle-grid">' +
+                                '<label class="shot-field-label">View Direction</label>' +
+                                '<div class="camera-btn-row" id="cameraAzimuth">' +
+                                    '<button class="cam-btn active" data-val="front view">Front</button>' +
+                                    '<button class="cam-btn" data-val="front-right quarter view">F-Right</button>' +
+                                    '<button class="cam-btn" data-val="right side view">Right</button>' +
+                                    '<button class="cam-btn" data-val="back-right quarter view">B-Right</button>' +
+                                    '<button class="cam-btn" data-val="back view">Back</button>' +
+                                    '<button class="cam-btn" data-val="back-left quarter view">B-Left</button>' +
+                                    '<button class="cam-btn" data-val="left side view">Left</button>' +
+                                    '<button class="cam-btn" data-val="front-left quarter view">F-Left</button>' +
+                                '</div>' +
+                                '<label class="shot-field-label">Elevation</label>' +
+                                '<div class="camera-btn-row" id="cameraElevation">' +
+                                    '<button class="cam-btn" data-val="low-angle shot">Low</button>' +
+                                    '<button class="cam-btn active" data-val="eye-level shot">Eye Level</button>' +
+                                    '<button class="cam-btn" data-val="high-angle shot">High</button>' +
+                                    '<button class="cam-btn" data-val="overhead shot">Overhead</button>' +
+                                '</div>' +
+                                '<label class="shot-field-label">Distance</label>' +
+                                '<div class="camera-btn-row" id="cameraDistance">' +
+                                    '<button class="cam-btn" data-val="close-up">Close-up</button>' +
+                                    '<button class="cam-btn active" data-val="medium shot">Medium</button>' +
+                                    '<button class="cam-btn" data-val="wide shot">Wide</button>' +
+                                '</div>' +
+                            '</div>' +
+                        '</div>' +
+                        '<div class="camera-prompt-preview" id="cameraPromptPreview">&lt;sks&gt; front view eye-level shot medium shot</div>' +
+                        '<div class="camera-lora-settings">' +
+                            '<label class="shot-field-label">LoRA Strength</label>' +
+                            '<input type="range" id="cameraLoraStrength" min="0.1" max="1.5" step="0.05" value="1.0" />' +
+                            '<span id="cameraLoraStrengthVal">1.0</span>' +
+                        '</div>' +
+                        '<div class="camera-bottom-actions">' +
+                            '<button class="btn btn-ghost btn-small" data-action="reset-camera">Reset</button>' +
+                            '<button class="btn btn-primary btn-small" data-action="run-camera"' + (!hasImage ? ' disabled' : '') + '>Generate</button>' +
+                            '<span class="shot-video-status" id="cameraStatus"></span>' +
+                        '</div>' +
+                    '</div>' +
+                '</div>' +
+            '</div>' +
+        '</div>';
+
+    overlay.innerHTML = detailHtml;
+    var genPanel = SB.$("#generationPanel");
+    genPanel.appendChild(overlay);
+    overlay.scrollIntoView({ behavior: "smooth", block: "start" });
+
+    // Wire close
+    overlay.querySelector(".shot-detail-close").addEventListener("click", function () {
+        overlay.remove();
+        document.querySelectorAll(".card-pol--active").forEach(function (el) { el.classList.remove("sb-card--active"); });
+    });
+
+    // Quick-convert button on the image
+    if (SB._initQuickConvert) SB._initQuickConvert(shotIdx, overlay);
+
+    // Wire step tabs — switch if available, trigger refinement if not
+    overlay.querySelectorAll(".shot-step-btn[data-step]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            var step = parseInt(btn.dataset.step, 10);
+            if (stepUrls[step]) {
+                // Step exists — switch to it
+                shot._viewStep = step;
+                overlay.remove();
+                SB._showShotDetail(shotIdx);
+            } else if (step === 2 && hasImage) {
+                // No step 2 yet — trigger refine
+                SB._refineShotImage(shotIdx, 2, overlay);
+            } else if (step === 3 && stepUrls[2]) {
+                // No step 3 yet — trigger upscale
+                SB._refineShotImage(shotIdx, 3, overlay);
+            }
+        });
+    });
+
+    // Wire regenerate
+    var regenBtn = overlay.querySelector('[data-action="regenerate"]');
+    if (regenBtn) {
+        regenBtn.addEventListener("click", function () {
+            overlay.remove();
+            // Clear existing media and regenerate
+            shot.media = {};
+            shot.params = null;
+            shot._viewStep = 1;
+            SB.saveStoryboardShots(SB.state.storyboardShots);
+            SB.renderStoryboardPreview();
+            // Re-run always rolls a fresh seed, even if a fixed seed is set globally.
+            shot._forceRandomSeed = true;
+            // Auto-trigger generation
+            var createEl = SB.$("#generationPanel").querySelector('.card-pol-create[data-shot-idx="' + shotIdx + '"]');
+            if (createEl) createEl.click();
+        });
+    }
+
+    // Wire two-step video generation
+    var genPromptBtn = overlay.querySelector('[data-action="generate-prompt"]');
+    if (genPromptBtn && !genPromptBtn.disabled) {
+        genPromptBtn.addEventListener("click", function () {
+            SB._generateVideoPrompt(shotIdx, overlay);
+        });
+    }
+    var acceptBtn = overlay.querySelector('[data-action="accept-generate"]');
+    if (acceptBtn) {
+        acceptBtn.addEventListener("click", function () {
+            var promptText = overlay.querySelector("#shotVideoPromptText").value.trim();
+            if (!promptText) { alert("Prompt is empty."); return; }
+            SB._generateShotVideo(shotIdx, overlay, promptText);
+        });
+    }
+    var regenPromptBtn = overlay.querySelector('[data-action="regenerate-prompt"]');
+    if (regenPromptBtn) {
+        regenPromptBtn.addEventListener("click", function () {
+            overlay.querySelector("#shotVideoGenerated").style.display = "none";
+            SB._generateVideoPrompt(shotIdx, overlay);
+        });
+    }
+    // If shot already has a stored generated prompt, show it
+    if (shot._generatedVideoPrompt) {
+        var genDiv = overlay.querySelector("#shotVideoGenerated");
+        var promptTA = overlay.querySelector("#shotVideoPromptText");
+        if (genDiv && promptTA) {
+            promptTA.value = shot._generatedVideoPrompt;
+            genDiv.style.display = "block";
+        }
+    }
+
+    // ---- Wire media toggle (image ↔ video) ----
+    var videoOverlay = overlay.querySelector("#shotImageVideo");
+    var mediaToggle = overlay.querySelector("#shotMediaToggle");
+    if (mediaToggle) {
+        mediaToggle.querySelectorAll(".smt-btn").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+                var mode = btn.dataset.media;
+                mediaToggle.querySelectorAll(".smt-btn").forEach(function (b) { b.classList.remove("smt-btn--active"); });
+                btn.classList.add("smt-btn--active");
+                if (videoOverlay) videoOverlay.style.display = mode === "video" ? "" : "none";
+            });
+        });
+    }
+
+    // ---- Wire tab switching (Video / Edit / 3D Camera) — drawer toggle ----
+    var _activeTab = null;
+    var drawer = overlay.querySelector("#shotDrawer");
+
+    overlay.querySelectorAll(".shot-tab-btn").forEach(function (tabBtn) {
+        tabBtn.addEventListener("click", function () {
+            var tab = tabBtn.dataset.tab;
+
+            // Toggle: clicking active tab closes drawer
+            if (_activeTab === tab) {
+                _activeTab = null;
+                overlay.querySelectorAll(".shot-tab-btn").forEach(function (b) { b.classList.remove("active"); });
+                drawer.style.display = "none";
+                var ep = overlay.querySelector("#shotEditPanel");
+                if (ep && ep._deactivateMask) ep._deactivateMask();
+                return;
+            }
+
+            _activeTab = tab;
+            overlay.querySelectorAll(".shot-tab-btn").forEach(function (b) { b.classList.remove("active"); });
+            tabBtn.classList.add("active");
+            drawer.style.display = "";
+
+            overlay.querySelector("#shotTabVideo").style.display   = tab === "video"   ? "" : "none";
+            overlay.querySelector("#shotTabEdit").style.display    = tab === "edit"    ? "" : "none";
+            overlay.querySelector("#shotTabCamera").style.display  = tab === "camera"  ? "" : "none";
+
+            // Deactivate mask when leaving edit tab
+            var editPanel = overlay.querySelector("#shotEditPanel");
+            if (tab !== "edit" && editPanel && editPanel._deactivateMask) {
+                editPanel._deactivateMask();
+            }
+            // Lazy-init edit panel on first open
+            if (tab === "edit") {
+                if (editPanel && !editPanel.querySelector("[class^='edit-'][class$='-panel']")) {
+                    SB._renderEditPanel(shotIdx, "instruct", overlay);
+                }
+            }
+        });
+    });
+
+    // Wire edit mode sub-tabs (Inpaint / Instruct)
+    var editTab = overlay.querySelector("#shotTabEdit");
+    if (editTab) {
+        editTab.addEventListener("click", function (e) {
+            var btn = e.target.closest(".shot-edit-mode-btn");
+            if (!btn) return;
+            editTab.querySelectorAll(".shot-edit-mode-btn").forEach(function (b) { b.classList.remove("active"); });
+            btn.classList.add("active");
+            SB._renderEditPanel(shotIdx, btn.dataset.editMode, overlay);
+        });
+    }
+
+    // Restore active job status if generation is in progress for this shot
+    (function restoreActiveJob() {
+        var job = SB.jobs.getForShot(shotIdx, "video") || SB.activeJobs["shot:" + shotIdx + ":video"];
+        if (!job) return;
+
+        // Restore progress bar
+        var progressBar = overlay.querySelector("#shotVideoProgress");
+        var progressFill = overlay.querySelector("#shotVideoProgressFill");
+        var progressPct = overlay.querySelector("#shotVideoProgressPct");
+        var progressLabel = overlay.querySelector("#shotVideoProgressLabel");
+        var statusEl = overlay.querySelector("#shotVideoStatus");
+        if (progressBar) progressBar.style.display = "";
+        if (progressFill) progressFill.style.width = (job.percent || 0) + "%";
+        if (progressPct) progressPct.textContent = (job.percent || 0) + "%";
+        if (progressLabel) progressLabel.textContent = job.status || "Generating...";
+        if (statusEl) statusEl.textContent = (job.percent || 0) + "%";
+
+        // Restore preview (image or video)
+        var previewContainer = overlay.querySelector("#shotVideoPreview");
+        if (job.previewUrl && previewContainer) {
+            previewContainer.style.display = "";
+            // Check if it's a ComfyUI /view URL (VHS preview) or blob URL (binary frame)
+            var isNodePreview = job.previewUrl.indexOf("/view?") >= 0;
+            if (isNodePreview) {
+                previewContainer.innerHTML = '<video id="shotVideoPreviewImg" src="' + SB.escapeHtml(job.previewUrl) + '" autoplay loop muted playsinline style="width:100%;height:100%;object-fit:contain;"></video>';
+            } else {
+                previewContainer.innerHTML = '<img id="shotVideoPreviewImg" src="' + SB.escapeHtml(job.previewUrl) + '" alt="Preview" style="width:100%;height:100%;object-fit:contain;" />';
+            }
+        }
+
+        // Disable action buttons while generating
+        overlay.querySelectorAll(".shot-video-prompt-actions button, .shot-video-generated button").forEach(function (b) { b.disabled = true; });
+    })();
+
+    // Wire 3D Camera controls
+    (function wireCamera() {
+        var preview  = overlay.querySelector("#cameraPromptPreview");
+        var slider   = overlay.querySelector("#cameraLoraStrength");
+        var sliderVal = overlay.querySelector("#cameraLoraStrengthVal");
+        var statusEl  = overlay.querySelector("#camera3dStatus");
+        var viewport  = overlay.querySelector("#camera3dViewport");
+        var _camera3dInited = false;
+
+        // Track current prompt from either 3D or slider mode
+        var _currentPrompt = "<sks> front view eye-level shot medium shot";
+
+        function updatePromptPreview(prompt) {
+            _currentPrompt = prompt;
+            if (preview) preview.textContent = prompt;
+        }
+
+        // ---- 3D viewport (lazy init on tab open) ----
+        function init3DViewport() {
+            if (_camera3dInited || !viewport) return;
+            _camera3dInited = true;
+            SB.CameraControl3D.init(viewport, {
+                onChange: function (info) {
+                    updatePromptPreview(info.prompt);
+                    if (statusEl) statusEl.textContent = info.label;
+                    // Sync slider buttons to match
+                    _syncSliderButtons(info);
+                },
+            });
+        }
+
+        // Sync the slider buttons to match 3D state
+        function _syncSliderButtons(info) {
+            var azRow = overlay.querySelector("#cameraAzimuth");
+            var elRow = overlay.querySelector("#cameraElevation");
+            var distRow = overlay.querySelector("#cameraDistance");
+            if (azRow) {
+                azRow.querySelectorAll(".cam-btn").forEach(function (b) {
+                    b.classList.toggle("active", b.dataset.val === info.azimuth.value);
+                });
+            }
+            if (elRow) {
+                elRow.querySelectorAll(".cam-btn").forEach(function (b) {
+                    b.classList.toggle("active", b.dataset.val === info.elevation.value);
+                });
+            }
+            if (distRow) {
+                distRow.querySelectorAll(".cam-btn").forEach(function (b) {
+                    b.classList.toggle("active", b.dataset.val === info.distance.value);
+                });
+            }
+        }
+
+        // ---- Camera sub-tabs (3D / Sliders) ----
+        overlay.querySelectorAll(".camera-sub-tab").forEach(function (tab) {
+            tab.addEventListener("click", function () {
+                overlay.querySelectorAll(".camera-sub-tab").forEach(function (t) { t.classList.remove("active"); });
+                tab.classList.add("active");
+                var panel3d = overlay.querySelector("#camera3dPanel");
+                var panelSliders = overlay.querySelector("#cameraSliderPanel");
+                if (tab.dataset.camtab === "3d") {
+                    if (panel3d) panel3d.style.display = "";
+                    if (panelSliders) panelSliders.style.display = "none";
+                    init3DViewport();
+                } else {
+                    if (panel3d) panel3d.style.display = "none";
+                    if (panelSliders) panelSliders.style.display = "";
+                }
+            });
+        });
+
+        // ---- Slider button rows ----
+        var azRow   = overlay.querySelector("#cameraAzimuth");
+        var elRow   = overlay.querySelector("#cameraElevation");
+        var distRow = overlay.querySelector("#cameraDistance");
+
+        function getActive(row) {
+            var active = row ? row.querySelector(".cam-btn.active") : null;
+            return active ? active.dataset.val : "";
+        }
+        function updateFromSliders() {
+            var az   = getActive(azRow);
+            var el   = getActive(elRow);
+            var dist = getActive(distRow);
+            updatePromptPreview("<sks> " + [az, el, dist].filter(Boolean).join(" "));
+        }
+
+        [azRow, elRow, distRow].forEach(function (row) {
+            if (!row) return;
+            row.addEventListener("click", function (e) {
+                var btn = e.target.closest(".cam-btn");
+                if (!btn) return;
+                row.querySelectorAll(".cam-btn").forEach(function (b) { b.classList.remove("active"); });
+                btn.classList.add("active");
+                updateFromSliders();
+            });
+        });
+
+        // ---- LoRA strength slider ----
+        if (slider && sliderVal) {
+            slider.addEventListener("input", function () {
+                sliderVal.textContent = parseFloat(slider.value).toFixed(2);
+            });
+        }
+
+        // ---- Reset button ----
+        var resetBtn = overlay.querySelector('[data-action="reset-camera"]');
+        if (resetBtn) {
+            resetBtn.addEventListener("click", function () {
+                if (_camera3dInited) SB.CameraControl3D.reset();
+                // Reset slider buttons
+                if (azRow) { azRow.querySelectorAll(".cam-btn").forEach(function (b, i) { b.classList.toggle("active", i === 0); }); }
+                if (elRow) { elRow.querySelectorAll(".cam-btn").forEach(function (b, i) { b.classList.toggle("active", i === 1); }); }
+                if (distRow) { distRow.querySelectorAll(".cam-btn").forEach(function (b, i) { b.classList.toggle("active", i === 1); }); }
+                updatePromptPreview("<sks> front view eye-level shot medium shot");
+                if (statusEl) statusEl.textContent = "No camera movement";
+            });
+        }
+
+        // ---- Generate button ----
+        var genBtn = overlay.querySelector('[data-action="run-camera"]');
+        if (genBtn && !genBtn.disabled) {
+            genBtn.addEventListener("click", function () {
+                var strength = slider ? parseFloat(slider.value) : 0.9;
+                SB._runCameraAngle(shotIdx, _currentPrompt, strength, overlay);
+            });
+        }
+
+        // Clean up 3D scene when overlay is removed
+        var observer = new MutationObserver(function () {
+            if (!overlay.isConnected) {
+                if (_camera3dInited) SB.CameraControl3D.destroy();
+                observer.disconnect();
+            }
+        });
+        observer.observe(document.body, { childList: true });
+    })();
+
+    // Keyboard: Escape to close
+    function onKey(e) {
+        if (e.key === "Escape") {
+            overlay.remove();
+            document.querySelectorAll(".card-pol--active").forEach(function (el) { el.classList.remove("card-pol--active"); });
+            document.removeEventListener("keydown", onKey);
+        }
+    }
+    document.addEventListener("keydown", onKey);
+};
+
+

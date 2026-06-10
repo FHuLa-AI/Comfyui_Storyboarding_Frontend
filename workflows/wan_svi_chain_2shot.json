@@ -1,0 +1,606 @@
+{
+  "clip_loader": {
+    "inputs": {
+      "clip_name": "t5\\umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "type": "wan",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Load CLIP"
+    }
+  },
+  "vae_loader": {
+    "inputs": {
+      "vae_name": "wan_2.1_vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE"
+    }
+  },
+  "megapixels": {
+    "inputs": {
+      "value": 0.5
+    },
+    "class_type": "easy float",
+    "_meta": {
+      "title": "Frame size in megapixels"
+    }
+  },
+  "high_steps": {
+    "inputs": {
+      "value": 1
+    },
+    "class_type": "easy int",
+    "_meta": {
+      "title": "High steps"
+    }
+  },
+  "low_steps": {
+    "inputs": {
+      "value": 3
+    },
+    "class_type": "easy int",
+    "_meta": {
+      "title": "Low steps"
+    }
+  },
+  "ksampler_config": {
+    "inputs": {
+      "steps_total": 4,
+      "refiner_step": 1,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple"
+    },
+    "class_type": "KSampler Config (rgthree)",
+    "_meta": {
+      "title": "KSampler Config"
+    }
+  },
+  "unet_high": {
+    "inputs": {
+      "unet_name": "DasiwaWAN22I2V14BTruevision_boundbiteHighV10.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Diffusion Model (High Noise)"
+    }
+  },
+  "unet_low": {
+    "inputs": {
+      "unet_name": "DasiwaWAN22I2V14BTruevision_boundbiteLowV10.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Diffusion Model (Low Noise)"
+    }
+  },
+  "fps_int": {
+    "inputs": {
+      "value": 16
+    },
+    "class_type": "easy int",
+    "_meta": {
+      "title": "Frame Rate (int)"
+    }
+  },
+  "s0_load_anchor": {
+    "inputs": {
+      "image": "shot_A.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Seg 0: Load Anchor"
+    }
+  },
+  "s0_load_end": {
+    "inputs": {
+      "image": "shot_B.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Seg 0: Load End"
+    }
+  },
+  "s0_seed": {
+    "inputs": {
+      "seed": 42
+    },
+    "class_type": "Seed (rgthree)",
+    "_meta": {
+      "title": "Seg 0: Seed"
+    }
+  },
+  "s0_pos": {
+    "inputs": {
+      "text": "A woman walks through a forest path",
+      "clip": [
+        "clip_loader",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Seg 0: Positive"
+    }
+  },
+  "s0_neg": {
+    "inputs": {
+      "text": "色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走",
+      "clip": [
+        "clip_loader",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Seg 0: Negative"
+    }
+  },
+  "total_steps": {
+    "inputs": {
+      "expression": "a+b",
+      "a": [
+        "high_steps",
+        0
+      ],
+      "b": [
+        "low_steps",
+        0
+      ]
+    },
+    "class_type": "MathExpression|pysssss",
+    "_meta": {
+      "title": "Total steps"
+    }
+  },
+  "lcm_lora_for_high": {
+    "inputs": {
+      "lora_name": "WAN\\lcm\\Wan_2_2_I2V_A14B_HIGH_lightx2v_4step_lora_v1030_rank_64_bf16.safetensors",
+      "strength_model": 1,
+      "model": [
+        "unet_high",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "LCM LoRA for High Path"
+    }
+  },
+  "lcm_lora_for_low": {
+    "inputs": {
+      "lora_name": "WAN\\lcm\\wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors",
+      "strength_model": 1,
+      "model": [
+        "unet_low",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "LCM LoRA for Low Path"
+    }
+  },
+  "fps_float": {
+    "inputs": {
+      "a": [
+        "fps_int",
+        0
+      ]
+    },
+    "class_type": "CM_IntToFloat",
+    "_meta": {
+      "title": "Frame Rate (float)"
+    }
+  },
+  "s0_scale_anchor": {
+    "inputs": {
+      "upscale_method": "lanczos",
+      "megapixels": [
+        "megapixels",
+        0
+      ],
+      "resolution_steps": 16,
+      "image": [
+        "s0_load_anchor",
+        0
+      ]
+    },
+    "class_type": "ImageScaleToTotalPixels",
+    "_meta": {
+      "title": "Seg 0: Scale Anchor"
+    }
+  },
+  "svi_lora_high": {
+    "inputs": {
+      "lora_name": "WAN\\control\\SVI_Wan2.2-I2V-A14B_high_noise_lora_v2.0_pro.safetensors",
+      "strength_model": 1,
+      "model": [
+        "lcm_lora_for_high",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "SVI LoRA High Noise"
+    }
+  },
+  "svi_lora_low": {
+    "inputs": {
+      "lora_name": "WAN\\control\\SVI_Wan2.2-I2V-A14B_low_noise_lora_v2.0_pro.safetensors",
+      "strength_model": 1,
+      "model": [
+        "lcm_lora_for_low",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "SVI LoRA Low Noise"
+    }
+  },
+  "s0_get_size": {
+    "inputs": {
+      "image": [
+        "s0_scale_anchor",
+        0
+      ]
+    },
+    "class_type": "GetImageSize+",
+    "_meta": {
+      "title": "Seg 0: Get Size"
+    }
+  },
+  "s0_vae_anchor": {
+    "inputs": {
+      "pixels": [
+        "s0_scale_anchor",
+        0
+      ],
+      "vae": [
+        "vae_loader",
+        0
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "Seg 0: VAE Encode Anchor"
+    }
+  },
+  "s0_resize_end": {
+    "inputs": {
+      "width": [
+        "s0_get_size",
+        0
+      ],
+      "height": [
+        "s0_get_size",
+        1
+      ],
+      "interpolation": "nearest",
+      "method": "fill / crop",
+      "condition": "always",
+      "multiple_of": 0,
+      "image": [
+        "s0_load_end",
+        0
+      ]
+    },
+    "class_type": "ImageResize+",
+    "_meta": {
+      "title": "Seg 0: Resize End"
+    }
+  },
+  "s0_vae_end": {
+    "inputs": {
+      "pixels": [
+        "s0_resize_end",
+        0
+      ],
+      "vae": [
+        "vae_loader",
+        0
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "Seg 0: VAE Encode End"
+    }
+  },
+  "s0_svi": {
+    "inputs": {
+      "length": 41,
+      "use_end_samples": 1,
+      "motion_latent_count": 0,
+      "positive": [
+        "s0_pos",
+        0
+      ],
+      "negative": [
+        "s0_neg",
+        0
+      ],
+      "prev_samples": [
+        "s0_vae_anchor",
+        0
+      ],
+      "anchor_samples": [
+        "s0_vae_anchor",
+        0
+      ],
+      "end_samples": [
+        "s0_vae_end",
+        0
+      ]
+    },
+    "class_type": "WanImageToVideoSVIProFLF",
+    "_meta": {
+      "title": "Seg 0: WanSVIProFLF"
+    }
+  },
+  "s0_ksamp_high": {
+    "inputs": {
+      "add_noise": "enable",
+      "noise_seed": [
+        "s0_seed",
+        0
+      ],
+      "steps": [
+        "total_steps",
+        0
+      ],
+      "cfg": 1,
+      "sampler_name": [
+        "ksampler_config",
+        3
+      ],
+      "scheduler": [
+        "ksampler_config",
+        4
+      ],
+      "start_at_step": 0,
+      "end_at_step": [
+        "high_steps",
+        0
+      ],
+      "return_with_leftover_noise": "enable",
+      "model": [
+        "svi_lora_high",
+        0
+      ],
+      "positive": [
+        "s0_svi",
+        0
+      ],
+      "negative": [
+        "s0_svi",
+        1
+      ],
+      "latent_image": [
+        "s0_svi",
+        2
+      ]
+    },
+    "class_type": "KSamplerAdvanced",
+    "_meta": {
+      "title": "Seg 0: KSampler High"
+    }
+  },
+  "s0_purge_high": {
+    "inputs": {
+      "purge_cache": true,
+      "purge_models": true,
+      "anything": [
+        "s0_ksamp_high",
+        0
+      ]
+    },
+    "class_type": "LayerUtility: PurgeVRAM",
+    "_meta": {
+      "title": "Seg 0: Purge High"
+    }
+  },
+  "s0_ksamp_low": {
+    "inputs": {
+      "add_noise": "disable",
+      "noise_seed": 0,
+      "steps": [
+        "total_steps",
+        0
+      ],
+      "cfg": 1,
+      "sampler_name": [
+        "ksampler_config",
+        3
+      ],
+      "scheduler": [
+        "ksampler_config",
+        4
+      ],
+      "start_at_step": [
+        "high_steps",
+        0
+      ],
+      "end_at_step": 10000,
+      "return_with_leftover_noise": "disable",
+      "model": [
+        "svi_lora_low",
+        0
+      ],
+      "positive": [
+        "s0_svi",
+        0
+      ],
+      "negative": [
+        "s0_svi",
+        1
+      ],
+      "latent_image": [
+        "s0_ksamp_high",
+        0
+      ]
+    },
+    "class_type": "KSamplerAdvanced",
+    "_meta": {
+      "title": "Seg 0: KSampler Low"
+    }
+  },
+  "s0_purge_low": {
+    "inputs": {
+      "purge_cache": true,
+      "purge_models": true,
+      "anything": [
+        "s0_ksamp_low",
+        0
+      ]
+    },
+    "class_type": "LayerUtility: PurgeVRAM",
+    "_meta": {
+      "title": "Seg 0: Purge Low"
+    }
+  },
+  "s0_cut": {
+    "inputs": {
+      "slots_to_cut": 1,
+      "latents": [
+        "s0_ksamp_low",
+        0
+      ]
+    },
+    "class_type": "WanCutLastSlot",
+    "_meta": {
+      "title": "Seg 0: Cut Last Slot"
+    }
+  },
+  "s0_decode": {
+    "inputs": {
+      "tile_size": 512,
+      "overlap": 64,
+      "temporal_size": 1000,
+      "temporal_overlap": 8,
+      "samples": [
+        "s0_cut",
+        0
+      ],
+      "vae": [
+        "vae_loader",
+        0
+      ]
+    },
+    "class_type": "VAEDecodeTiled",
+    "_meta": {
+      "title": "Seg 0: VAE Decode"
+    }
+  },
+  "video_output": {
+    "inputs": {
+      "frame_rate": [
+        "fps_float",
+        0
+      ],
+      "loop_count": 0,
+      "filename_prefix": "Video_SVI_PRO/Wan22_SVI_Chain",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 19,
+      "save_metadata": false,
+      "trim_to_audio": false,
+      "pingpong": false,
+      "save_output": true,
+      "images": [
+        "s0_decode",
+        0
+      ]
+    },
+    "class_type": "VHS_VideoCombine",
+    "_meta": {
+      "title": "Video Output"
+    }
+  },
+  "frame_count": {
+    "inputs": {
+      "images": [
+        "s0_decode",
+        0
+      ]
+    },
+    "class_type": "VHS_GetImageCount",
+    "_meta": {
+      "title": "Get Frame Count"
+    }
+  },
+  "frame_count_str": {
+    "inputs": {
+      "prefix": "",
+      "suffix": "",
+      "input": [
+        "frame_count",
+        0
+      ]
+    },
+    "class_type": "SomethingToString",
+    "_meta": {
+      "title": "Total Frames"
+    }
+  },
+  "duration_calc": {
+    "inputs": {
+      "expression": "a/b",
+      "a": [
+        "frame_count",
+        0
+      ],
+      "b": [
+        "fps_int",
+        0
+      ]
+    },
+    "class_type": "MathExpression|pysssss",
+    "_meta": {
+      "title": "Duration calc"
+    }
+  },
+  "show_frames": {
+    "inputs": {
+      "text": [
+        "frame_count_str",
+        0
+      ]
+    },
+    "class_type": "ShowText|pysssss",
+    "_meta": {
+      "title": "Total Frames"
+    }
+  },
+  "duration_str": {
+    "inputs": {
+      "prefix": "",
+      "suffix": "",
+      "input": [
+        "duration_calc",
+        1
+      ]
+    },
+    "class_type": "SomethingToString",
+    "_meta": {
+      "title": "Duration in Seconds"
+    }
+  },
+  "show_duration": {
+    "inputs": {
+      "text": [
+        "duration_str",
+        0
+      ]
+    },
+    "class_type": "ShowText|pysssss",
+    "_meta": {
+      "title": "Duration in Seconds"
+    }
+  }
+}

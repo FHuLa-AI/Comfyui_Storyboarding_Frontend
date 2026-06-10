@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>SB Studio</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka+One&family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <script>
+        // Theme initialization — runs before paint to avoid flash
+        (function() {
+            var saved = localStorage.getItem('sb_theme');
+            if (saved === 'dark' || saved === 'light') {
+                document.documentElement.setAttribute('data-theme', saved);
+            }
+            // else: let @media prefers-color-scheme handle it
+        })();
+    </script>
+</head>
+<body>
+<div id="app">
+    <!-- ── Top bar ── -->
+    <header class="topbar" id="topBar">
+        <div class="topbar-brand">SB Studio</div>
+        <div class="topbar-right">
+            <button class="status-pill" id="connectionStatus" title="Toggle connection">
+                <span class="status-dot" id="statusDot"></span>
+                <span id="statusText">Offline</span>
+            </button>
+            <button class="topbar-btn" id="themeToggle" title="Toggle dark/light mode">
+                <span id="themeIcon">◐</span>
+            </button>
+            <button class="topbar-btn" id="settingsBtn" title="Settings">⚙</button>
+        </div>
+    </header>
+
+    <!-- ── Project bar (storyboard only — populated later) ── -->
+    <div class="project-bar" id="projectBar" style="display:none"></div>
+
+    <!-- ── Main content area ── -->
+    <main class="main" id="mainContent">
+        <section class="control-panel" id="controlPanel"></section>
+        <section class="apose-panel" id="aposePanel"></section>
+        <section class="generation-panel" id="generationPanel"></section>
+    </main>
+
+    <!-- ── Bottom dock navigation ── -->
+    <div class="dock-wrap">
+        <nav class="dock" id="bottomDock"></nav>
+    </div>
+</div>
+
+<!-- Toast container -->
+<div id="toastContainer"></div>
+
+<!-- Three.js for 3D camera control -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+<!-- Modular JS: load order matters (storage/config/state first, then UI, then main) -->
+<script src="src/storage.js"></script>
+<script src="src/config.js"></script>
+<script src="src/state.js?v=3"></script>
+<script src="src/seed-data.js"></script>
+<script src="src/ui/dom.js"></script>
+<script src="src/ui/mappings.js"></script>
+<script src="src/api.js"></script>
+<script src="src/comfy-ws.js?v=3"></script>
+<script src="src/jobs.js?v=4"></script>
+<script src="src/assets.js?v=3"></script>
+<script src="src/ui/settings.js"></script>
+<script src="src/ui/icons.js"></script>
+<script src="src/ui/forms.js"></script>
+<script src="src/ui/gallery.js?v=2"></script>
+<script src="src/ui/gen-helpers.js?v=2"></script>
+<script src="src/ui/image-detail.js?v=2"></script>
+<script src="src/ui/quick-gen.js?v=7"></script>
+<script src="src/ui/camera-control-3d.js"></script>
+<script src="src/ui/panels.js?v=3"></script>
+<script src="src/ui/entity-panels.js?v=8"></script>
+<script src="src/ui/storyboard-panels.js?v=3"></script>
+<script src="src/ui/shot-generate.js?v=9"></script>
+<script src="src/ui/shot-detail.js?v=2"></script>
+<script src="src/ui/shot-video.js?v=7"></script>
+<script src="src/ui/shot-wan-svi.js?v=9"></script>
+<script src="src/ui/shot-edit.js?v=6"></script>
+<script src="src/ui/shot-quick-convert.js?v=7"></script>
+<script src="src/ui/entity-tools.js?v=9"></script>
+<script src="src/ui/training-tools.js?v=4"></script>
+<script src="src/ui/wildcard-io.js"></script>
+<script src="src/main.js?v=4"></script>
+</body>
+</html>
