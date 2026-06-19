@@ -1,31 +1,48 @@
-# StoryBoard
+# SB Studio (StoryBoard)
 
-A visual storyboarding tool that integrates with [ComfyUI](https://github.com/comfyanonymous/ComfyUI) for AI image and video generation. Define styles, characters, locations, and actions as wildcard entities, then compose them into storyboard shots with automatic prompt building, multi-step image refinement, LTX 2.3 video generation, and Ren'Py visual novel export.
+A local-first studio for building AI-generated visual stories. Define reusable **entities** (styles, characters, locations, actions), develop characters with A-Poses, reference sheets, multi-view contact sheets and animated **showcase videos**, then compose everything into **storyboard shots** with multi-step image refinement, video generation, image editing, and Ren'Py visual-novel export — all driven by [ComfyUI](https://github.com/comfyanonymous/ComfyUI).
 
 ---
 
 ## Overview
 
-StoryBoard is a two-part application: a **vanilla JavaScript frontend** served as static files, and a **FastAPI backend** that acts as a proxy/orchestrator for ComfyUI workflows. The frontend manages entity libraries and storyboard projects in localStorage, while the backend loads ComfyUI workflow JSON files, injects parameters, and queues jobs.
+SB Studio is a two-part application that runs entirely on your machine:
 
-The core prompt system uses the [BranchingWildcard](https://github.com/StableVibrations/Comfyui-BranchingWildcard) ComfyUI node. Entities are combined into a hierarchical mapping that the BW node resolves at generation time, with an explicit path ensuring deterministic selection.
+- **Frontend** — a vanilla-JavaScript single-page app (no build step) living under the global `window.SB` namespace. All project data is stored locally in the browser via an IndexedDB-backed store (`SB.db`).
+- **Backend** — a FastAPI server that *also serves the frontend*. It loads ComfyUI workflow JSON, injects parameters, queues jobs, proxies the ComfyUI WebSocket, and handles exports. One server (default port **9000**) hosts both the UI and the API.
+
+Prompt assembly is built on the [BranchingWildcard](https://github.com/StableVibrations/Comfyui-BranchingWildcard) ComfyUI node: entities are combined into a hierarchical mapping that the node resolves at generation time, with an explicit path for deterministic selection.
+
+The app is **architecture-aware**: each entity can carry per-architecture *render profiles* (Illustrious/SDXL, Flux, Anima, Z-Image), and the backend selects the matching image workflow per architecture.
 
 ---
 
-## Features
+## Key Features
 
-- **Entity Library** — Create and manage Styles, Characters, Locations, and Actions, each with prompt descriptions (image + video/motion), image LoRAs, WAN LoRAs, optional checkpoints, and named variants.
-- **Storyboard Projects** — Organize shots into distinct projects. Each shot references one entity per type. Shots display as visual cards with thumbnails, entity tag chips, and connectors.
-- **3-Step Image Pipeline** — Step 1 (base generation with latent saving) → Step 2 (1.2× upscale + face/hand detailing) → Step 3 (2× iterative upscale + face detailing). Each step builds on the previous output.
-- **Video Generation (LTX 2.3)** — Generate video clips from a single shot image, or create transition videos between two adjacent shots using start/end frame conditioning.
-- **Image Editing** — Three edit workflows powered by Qwen-Image-Edit-2511: instruction-based editing, inpainting with mask, and camera angle adjustment via a 3D interactive picker.
-- **Ollama Video Prompt Generation** — Uses a local Ollama vision-language model to generate video prompts from shot images + keywords.
-- **BranchingWildcard Integration** — All entities feed into a single BW node via a combined mapping. The frontend builds the mapping string and explicit path, ensuring the correct entities are selected.
-- **Real-Time Preview** — WebSocket connection to ComfyUI provides live progress percentages and preview frames during generation. Animated GIF previews from VHS are auto-patched for infinite looping.
-- **Per-Entity Gallery** — Each entity has its own image gallery with filtering, a detail viewer with step navigation, edit/video bundles, and refinement controls.
-- **Unified Asset Registry** — All generated media (images, videos, edits, A-poses) tracked in a single registry with Ren'Py-aware metadata, plus backward-compatible per-entity galleries.
-- **Ren'Py Export** — Export storyboard as a `.rpy` script with organized image assets (backgrounds, character sprites, CG scenes) downloaded from ComfyUI.
-- **Configurable Settings** — All generation parameters (dimensions, seed, steps, CFG, frame rate, checkpoint, workflow node IDs, path tokens) configurable via a settings page.
+### Entities & prompting
+- **Entity library** — Styles, Characters, Locations, Actions, each with image and video/motion prompts, **canonical traits** (an arch-neutral description that drives prompt drafting), per-architecture **render profiles**, image/WAN LoRAs, and optional checkpoints.
+- **Branching characters** — characters form hierarchies via a `parentId` + child tags (e.g. `kael` → `kael_battle`), so variants inherit traits from their parent.
+- **BranchingWildcard integration** — all entities feed one BW node through a combined mapping string + explicit path.
+
+### Character development (the character panel)
+A character opens into a three-tab panel: **Showcase · Ref Sheet · Training**.
+- **Showcase** — a two-pass WAN video that animates the character through varied scenes. Pass 1 makes a low-res preview to review; Pass 2 upscales/refines to a final clip. The prompt is written from a free-text **action/type** field plus the character's canonical traits via a local vision LLM (gender inferred from the traits). Each multi-view contact sheet keeps **its own** showcase video.
+- **Ref Sheet** — a per-cell sheet of reference angles (front, sides, back, ¾, above) **plus** the showcase angles and a dedicated **A-Pose** cell. Each view can be generated **with and without background** (both stored, per-cell toggle), enlarged in a lightbox, or filled from the gallery.
+- **Multi-view contact sheet** — face-front, face-side, full-body + reference composited into the sheet that feeds the showcase. Ref Sheet and Multiview are two views of the **same sheet** — they share the selected source and any common cells; switching the selected sheet swaps both.
+- **Training** — batch-generate a training-data set (compositions / angles / styles / actions / locations axes) with captions, exportable as a ZIP.
+
+### Storyboard
+- **Projects & shots** — organize shots into projects; each shot references one entity per type and renders as a visual card with thumbnails and connectors.
+- **3-step image pipeline** — base generation (with latent saving) → upscale + face/hand detail → iterative upscale. Each step builds on the last.
+- **Image editing** — instruct edit, inpaint (mask), camera-angle (3D picker), color-paint, outpaint, SAM segment, and background removal (Qwen-Image-Edit).
+- **Video** — single-shot and transition clips (LTX), multi-shot **WAN-SVI** and **LTX** chains, plus the character showcase (WAN).
+- **Ren'Py export** — emit a `.rpy` script with assets organized into backgrounds / character sprites / CG scenes.
+
+### Platform
+- **Universal job resume** — every in-flight generation (image, refine 2/3, video, transition, WAN-SVI, LTX chain, edits, A-Pose, char-views, ref-sheet, showcase) survives a page refresh: the floating mini-preview reappears and animates, clicking it navigates back to the right view, and the result saves to the right place on completion. Showcase passes reconnect by polling history (their WS completion is unreliable across multi-sampler passes).
+- **Real-time preview** — a backend-proxied ComfyUI WebSocket streams progress and preview frames; animated previews loop.
+- **Unified asset registry** — all generated media tracked in one project-scoped registry with Ren'Py-aware metadata.
+- **Local-first storage** — everything persists in the browser via `SB.db` (IndexedDB), no account or cloud.
 
 ---
 
@@ -33,60 +50,84 @@ The core prompt system uses the [BranchingWildcard](https://github.com/StableVib
 
 ```
 StoryBoard/
-├── backend/                    # FastAPI backend (Python)
-│   ├── main.py                 # Entry point (uvicorn)
+├── backend/                         # FastAPI server (also serves the frontend)
+│   ├── main.py                      # Entry: uvicorn on :9000, opens the browser
 │   └── app/
-│       ├── __init__.py         # App factory with CORS
-│       ├── config.py           # Workflow paths, stage roots, defaults
-│       ├── models.py           # Pydantic models (StageParams, VideoParams, EditParams, PromptGenParams)
-│       ├── workflow.py         # Load workflow JSON + inject params via param maps
-│       ├── comfy_client.py     # ComfyUI HTTP API wrapper (queue, upload, history)
-│       ├── param_maps.py       # Node-level parameter mappings per workflow stage
-│       ├── utils.py            # Helpers (URL extraction, seed generation)
+│       ├── __init__.py              # App factory: CORS, no-cache static, mounts frontend
+│       ├── config.py                # Workflow paths, stage roots, defaults
+│       ├── models.py                # Pydantic request models
+│       ├── workflow.py              # Load workflow JSON + inject params
+│       ├── comfy_client.py          # ComfyUI HTTP API wrapper
+│       ├── param_maps.py            # Node-level parameter maps per workflow
+│       ├── wan_svi_builder.py       # Build WAN-SVI multi-shot chain graphs
+│       ├── ltx_chain_builder.py     # Build LTX multi-shot chain graphs
+│       ├── storage.py               # Server-side storage helpers
+│       ├── utils.py                 # URL extraction, seed helpers
 │       └── routes/
-│           ├── system.py       # GET  /api/system-ping
-│           ├── config.py       # GET  /api/config
-│           ├── queue.py        # POST /api/queue
-│           ├── run.py          # POST /api/run
-│           ├── history.py      # GET  /api/history/{prompt_id}
-│           ├── refine.py       # POST /api/refine, /api/refine/step2, /api/refine/step3
-│           ├── video.py        # POST /api/video/single, /api/video/transition
-│           ├── edit.py         # POST /api/edit/inpaint, /api/edit/instruct, /api/edit/camera
-│           └── export.py       # POST /api/export/renpy
+│           ├── system.py            # /api/health, /api/system-ping, /api/view
+│           ├── config.py            # /api/config
+│           ├── queue.py             # /api/queue
+│           ├── run.py               # /api/run (legacy queue+poll)
+│           ├── interrupt.py         # /api/interrupt, /api/queue/cancel
+│           ├── history.py           # /api/history/{prompt_id}
+│           ├── refine.py            # /api/refine, /refine/step2, /refine/step3
+│           ├── video.py             # single, transition, wan-svi-chain, ltx-chain, showcase/pass1+2, prompt
+│           ├── edit.py              # inpaint, instruct, camera, color-paint, outpaint, translate-zh, draft_prompt
+│           ├── sam.py               # /api/sam/segment, /api/edit/remove-bg
+│           ├── export.py            # /api/export/renpy, /api/export/training-data
+│           ├── proxy.py             # /api/comfyui/view
+│           ├── thumbnail.py         # /api/comfyui/thumb
+│           └── ws_proxy.py          # /ws/comfyui (WebSocket proxy)
 │
-├── frontend/                   # Vanilla JS frontend (no build step)
-│   ├── index.html              # Single-page app shell
-│   ├── styles.css              # All styling (dark theme, flexbox/grid layout)
+├── frontend/                        # Vanilla JS SPA (no build step)
+│   ├── index.html                  # App shell + ordered <script> tags
+│   ├── styles.css                  # All styling (dark/light theme)
 │   └── src/
-│       ├── main.js             # App entry, navigation routing, feature switching
-│       ├── config.js           # Entity type definitions, feature/tab config
-│       ├── state.js            # localStorage CRUD: entities, projects, shots, settings, galleries
-│       ├── api.js              # Backend URL helpers, connection testing
-│       ├── comfy-ws.js         # Multi-job WebSocket client for ComfyUI progress + preview
-│       ├── jobs.js             # Centralized job manager with event bus
-│       ├── assets.js           # Unified asset registry with Ren'Py manifest
+│       ├── storage.js              # SB.db — IndexedDB-backed key/value store + cache
+│       ├── config.js               # ENTITY_TYPES + FEATURES (nav)
+│       ├── state.js                # Entities/projects/shots/settings CRUD, entity media model, migrations
+│       ├── seed-data.js            # First-run seed entities/styles
+│       ├── showcase-data.js        # Showcase prompt presets + buildPrompt helpers
+│       ├── api.js                  # Backend/ComfyUI URL helpers, connection test
+│       ├── comfy-ws.js             # Shared WebSocket client (progress/preview/complete)
+│       ├── jobs.js                 # Centralized job manager + universal resume
+│       ├── assets.js               # Unified asset registry + Ren'Py manifest
+│       ├── mappings.js             # BranchingWildcard mapping/path builders + arch helpers
 │       └── ui/
-│           ├── dom.js          # DOM query helpers ($, $$, escapeHtml)
-│           ├── icons.js        # SVG icon library (Lucide-style, 40+ icons)
-│           ├── forms.js        # Entity and storyboard form handlers, LoRA row management
-│           ├── panels.js       # Entity editor/preview, storyboard editor/preview, shot detail,
-│           │                   #   video generation, transitions, edit tools, Ren'Py export
-│           ├── gallery.js      # Image gallery, detail viewer, step refinement, quick generation
-│           ├── mappings.js     # BranchingWildcard mapping string builders
-│           ├── settings.js     # Settings page renderer + connection status
-│           └── camera-control-3d.js  # Three.js 3D camera angle picker
+│           ├── dom.js              # $, $$, escapeHtml
+│           ├── icons.js            # Inline SVG icon library
+│           ├── settings.js         # Settings page + connection status
+│           ├── forms.js            # Entity/storyboard form handling, LoRA rows
+│           ├── panels.js           # Shared panel/title helpers
+│           ├── entity-panels.js    # Entity editor + the 3-tab character panel shell
+│           ├── storyboard-panels.js# Storyboard editor + shot-card preview
+│           ├── gallery.js          # Galleries + filters
+│           ├── image-detail.js     # Image detail overlay + entity refine
+│           ├── quick-gen.js        # Quick image gen, step chains, mini-preview + navigation
+│           ├── gen-helpers.js      # Shared refinement helper (steps 2/3)
+│           ├── shot-generate.js    # Shot image generation + refine
+│           ├── shot-detail.js      # Shot detail overlay
+│           ├── shot-video.js       # Shot video + transition + video-prompt
+│           ├── shot-wan-svi.js     # WAN-SVI + LTX multi-shot chains
+│           ├── shot-edit.js        # Inpaint/instruct/color-paint/outpaint/SAM/bg-remove/camera
+│           ├── shot-quick-convert.js# Quick conversions (e.g. outpaint helpers)
+│           ├── entity-tools.js     # A-Pose, ref-sheet/multiview cells, composites, resume
+│           ├── character-views.js  # Multi-view contact-sheet generation + composite
+│           ├── showcase.js         # Character showcase video (2-pass WAN) + resume
+│           ├── training-tools.js   # Training-data batch + style transfer (inline panel)
+│           ├── wildcard-io.js      # Wildcard import/export
+│           └── camera-control-3d.js# Three.js 3D camera-angle picker
 │
-└── workflows/                  # ComfyUI workflow JSON files (API format)
-    ├── image.json              # Legacy single-pass image generation
-    ├── image_firstpass.json    # Step 1: base image + SaveLatent
-    ├── image_secondpass.json   # Step 2: LoadLatent → upscale + face/hand detail
-    ├── image_thirdpass.json    # Step 3: LoadImage → iterative upscale + face detail
-    ├── video_prompt.json       # Ollama vision → video prompt text
-    ├── video_single.json       # LTX 2.3 image-to-video (single frame input)
-    ├── video_transition.json   # LTX 2.3 transition (start + end frame)
-    ├── edit_instruct.json      # Qwen-Image-Edit instruction-based editing
-    ├── edit_inpaint.json       # Qwen-Image-Edit inpainting with mask
-    └── edit_camera.json        # Qwen-Image-Edit camera angle (+ Angles LoRA)
+└── workflows/                       # ComfyUI workflow JSON (API format)
+    ├── image_firstpass[_flux|_anima|_zimage].json   # Step 1 per architecture
+    ├── image_secondpass[_flux|_anima|_zimage].json  # Step 2 per architecture
+    ├── image_thirdpass.json                          # Step 3
+    ├── video_single.json / video_transition.json     # LTX image-to-video
+    ├── wan_svi_segment.json / wan_svi_chain_2shot.json / wan_svi_chain_3shot.json
+    ├── ltx_chain.json                                # LTX multi-shot chain
+    ├── wan_showcase_1st.json / wan_showcase_2nd.json # Showcase pass 1 / pass 2
+    ├── video_prompt.json                              # Ollama vision → prompt text
+    └── edit_instruct[_nolora].json / edit_inpaint.json / edit_camera.json / edit_outpaint.json
 ```
 
 ---
@@ -94,735 +135,147 @@ StoryBoard/
 ## Requirements
 
 ### Backend
-
-Python 3.10+ with:
-
+Python 3.10+:
 ```
 pip install fastapi uvicorn httpx pydantic
 ```
 
-### ComfyUI Custom Nodes
+### ComfyUI custom nodes (as used by the bundled workflows)
+- [BranchingWildcard](https://github.com/StableVibrations/Comfyui-BranchingWildcard) — prompt resolution + LoRA mapping (required)
+- [ComfyUI-VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) — video output + animated previews
+- LTX-Video and WAN video nodes — for video / SVI / showcase workflows
+- [ComfyUI-Impact-Pack](https://github.com/ltdrdata/ComfyUI-Impact-Pack) — face/hand detailing in refine steps
+- Qwen-Image-Edit-2511 nodes — image editing (instruct/inpaint/camera/outpaint)
+- [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) — resize / super-resolution
+- An Ollama vision node + a local Ollama model — video/showcase prompt generation
+- A background-removal / SAM workflow for the segment + remove-bg endpoints
 
-- [BranchingWildcard](https://github.com/StableVibrations/Comfyui-BranchingWildcard) — required for prompt resolution and LoRA mapping
-- [ComfyUI-VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) — required for video output (VHS_VideoCombine, animated GIF previews)
-- [ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXTrick) — required for LTX 2.3 video generation
-- [ComfyUI-Impact-Pack](https://github.com/ltdrdata/ComfyUI-Impact-Pack) — FaceDetailer / HandDetailer in steps 2 and 3
-- [ComfyUI-Qwen-Image-Edit](https://github.com/...) — Qwen-Image-Edit-2511 for image editing workflows
-- [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) — ImageResizeKJ, RTXVideoSuperResolution
-- [ComfyUI-OllamaNodes](https://github.com/...) — OllamaConnectivityV2 / OllamaGenerateV2 for video prompt generation
+Exact node requirements depend on the checkpoints/architectures you enable; the per-architecture image workflows (`*_flux`, `*_anima`, `*_zimage`, and the default Illustrious/SDXL) let you mix model families.
 
 ### Frontend
-
-No build step required. Vanilla JavaScript served as static files. Only external dependency is Three.js (loaded from CDN for the 3D camera picker).
+No build step. Vanilla JS served by the backend. The only external dependency is Three.js (loaded from CDN for the 3D camera picker).
 
 ---
 
 ## Setup
 
-1. **Start ComfyUI** on the default port (8188) or configure the URL in settings.
-
-2. **Start the backend:**
+1. **Start ComfyUI** (default `http://127.0.0.1:8188`).
+2. **Start SB Studio** (serves both API and UI):
    ```bash
    cd backend
    python -m uvicorn main:app --host 0.0.0.0 --port 9000
    ```
+   It opens `http://127.0.0.1:9000` automatically.
+3. **Configure** — open Settings (gear icon) and set the ComfyUI URL, model/checkpoint per architecture, node IDs, and path tokens as needed.
 
-3. **Serve the frontend:**
-   ```bash
-   cd frontend
-   python -m http.server 8080
-   ```
-   Then open `http://localhost:8080` in your browser.
-
-4. **Configure connection** — Click the gear icon to open Settings. Set the ComfyUI URL and Backend API URL, then click "Test Connection".
+> The connection "Offline/Online" pill is a best-effort indicator and can read "Offline" even when ComfyUI is reachable — the real test is whether a generation runs.
 
 ---
 
 ## Usage
 
-### Entity Workflow
+### Entities
+1. Pick a category from the bottom dock (Storyboard, Styles, Characters, Locations, Actions).
+2. Fill the form: name, wildcard tag, image prompt, video/motion prompt, **canonical traits**, render profile(s) per architecture, LoRAs, optional checkpoint.
+3. Use **Quick image** to test-render via a BranchingWildcard path. Tip: draft the per-profile image prompt from the canonical traits so generations have a concrete prompt to work from.
 
-1. Navigate to a category tab (Styles, Characters, Locations, Actions) using the side navigation.
-2. Fill in the entity form: name, wildcard tag, image prompt (desc1), video/motion prompt (desc2), image LoRAs, WAN LoRAs, optional checkpoint (styles only), and named variants.
-3. Click "Save" to persist the entity to localStorage.
-4. Use "Quick image" on the right panel to generate a test render using a random BranchingWildcard path.
-5. Click any gallery thumbnail to open the detail viewer where you can refine through steps 2 and 3, view edits and videos, or add to a storyboard project.
+### Character panel (Showcase · Ref Sheet · Training)
+- **Ref Sheet** — generate the **A-Pose** cell first (it's the base the other views derive from), then the reference angles and showcase angles. Use the **source thumbnail** in the header to pick/change the shared source. Each view offers a background toggle (✂ to make a no-bg version; then switch BG / No-BG). Click any image to enlarge it.
+- **Showcase** — build/refresh the multi-view contact sheet (the source for the video), type an **action/type** phrase, click **Generate prompt** (uses canonical traits), then **Generate Showcase**. Review Pass 1, then **Continue to Pass 2**. Multiple contact sheets each keep their own showcase video; switch sheets with the `‹ x/N ›` control.
+- **Training** — set count/axes/caption template and generate a batch; export as ZIP.
 
-### Storyboard Workflow
+### Storyboard
+1. Create/select a project, add shots (entity picks + Ren'Py fields).
+2. Click a shot's **(+)** to generate; open the shot detail to refine (steps 2/3), edit, or generate video.
+3. Adjacent shots with images expose a transition control; multi-shot WAN-SVI / LTX chains are available for sequences.
 
-1. Switch to the "Storyboard" tab.
-2. Create a project using the project bar (or use the default one).
-3. Add shots by picking a style, character, location, and action from the card pickers, selecting variants via chip strips, then filling Ren'Py fields (scene label, speaker, dialogue, expression, render mode, transition).
-4. Each shot card shows a **(+)** button — click it to generate the shot image.
-5. Click a generated thumbnail to open the shot detail overlay with step navigation, entity info, refinement, video generation, and edit tools.
-
-### Video Generation
-
-- **Single shot video** — Open a shot detail and click "Generate Video". Uses the shot image as input with a prompt built from entity desc2 fields. Optionally generate the prompt first via Ollama.
-- **Transition video** — When two adjacent shots both have images, a play button appears on the arrow between them. Click it to generate a transition clip interpolating between the two frames.
-
-### Image Editing
-
-From the shot detail overlay:
-
-- **Instruct Edit** — Text-based edit instructions processed by Qwen-Image-Edit-2511.
-- **Inpaint** — Draw a mask on the image, provide a prompt, and inpaint the region.
-- **Camera Angle** — Interactive 3D picker (8 azimuth × 4 elevation × 3 distance) generates angle-adjusted images using Qwen + Angles LoRA.
-
-### Ren'Py Export
-
-Click the download icon in the storyboard form to export. The system builds a `.rpy` script with image definitions, scene labels, character dialogue, expressions, and transitions. Assets are downloaded from ComfyUI and organized into `game/images/bg/`, `game/images/characters/`, and `game/images/cg/` directories based on render mode.
+### Ren'Py export
+Export builds a `.rpy` script and downloads assets into `game/images/{bg,characters,cg}` by render mode.
 
 ---
 
-## Frontend Module Reference
-
-All modules live in the `SB` global namespace. No build system — scripts are loaded in dependency order via `<script>` tags in `index.html`.
-
-### Script Load Order
+## Generation pipeline & jobs
 
 ```
-Three.js (CDN) → config.js → state.js → ui/dom.js → ui/mappings.js →
-api.js → comfy-ws.js → jobs.js → assets.js → ui/settings.js →
-ui/icons.js → ui/forms.js → ui/gallery.js → ui/camera-control-3d.js →
-ui/panels.js → main.js
+UI action → build BranchingWildcard mapping + path → POST /api/<workflow>
+  → backend loads workflow JSON, injects params via param_maps → POST to ComfyUI queue → { prompt_id }
+  → SB.jobs.start(...) → SB.comfyWs.track() over the proxied WebSocket
+  → onProgress / onPreview update the inline + floating mini-preview
+  → onComplete → fetch /api/history → extract output → save to assets / shot / sheet
 ```
 
----
-
-### config.js — Application Constants
-
-Defines the entity types and feature/tab structure used throughout the app.
-
-| Export | Type | Description |
-|--------|------|-------------|
-| `SB.ENTITY_TYPES` | `string[]` | `["styles", "characters", "locations", "actions"]` |
-| `SB.FEATURES` | `object[]` | Feature definitions with `{ id, label, icon, side }` for nav rendering |
+**Universal resume:** active jobs persist to `bw_active_jobs`. On reload, `SB.jobs.restore()` re-attaches WebSocket tracking and rebuilds a navigation descriptor (`job.meta._returnTo`) so the mini-preview reappears, click-navigates to the correct view, and the result saves to the right slot. Showcase passes additionally persist their in-progress phase + active prompt so `SB.showcaseUI.resumeActive()` can reconnect and finalize by polling history.
 
 ---
 
-### state.js — Global State & localStorage CRUD
+## Data model & storage
 
-Central persistence layer. All data flows through these functions.
+All data lives in the browser via `SB.db` (an IndexedDB-backed store with an in-memory cache). `SB.db.init()` warms the cache on boot before state/resume run.
 
-**Entity CRUD** — Storage key: `bw_entities_{type}`
-
-| Function | Returns | Description |
-|----------|---------|-------------|
-| `SB.loadEntities(type)` | `Entity[]` | Load all entities for type |
-| `SB.saveEntities(type, list)` | void | Save entity list |
-| `SB.addEntity(type, entity)` | `Entity` | Push new entity, save, return it |
-| `SB.deleteEntity(type, id)` | void | Remove entity by id |
-
-**Entity Object:**
+### Entity (character) shape
 ```javascript
 {
-  id: "styles_abc123",        // type prefix + random
-  name: "Cinematic",
-  tag: "cinematic",           // wildcard tag (used in BW path)
-  desc1: "cinematic lighting, dramatic shadows, ...",     // image prompt
-  desc2: "sweeping camera movement, dramatic angles, ...", // video/motion prompt
-  notes: "",
-  checkpoint: "sd_xl_base.safetensors",  // styles only
-  imageLoras: [{ id, path, strength }],
-  wanLoras: [{ id, path, strength, lowmem }],
-  variants: [{ id, name, tag, desc1, desc2 }],
-  createdAt: 1713300000000
+  id, name, tag,
+  desc1, desc2, notes,
+  canonical,                 // arch-neutral traits; drives prompt drafting + showcase gender inference
+  profiles: [{ arch, default, ... }],   // per-architecture render profiles (illustrious|flux|anima|z-image)
+  checkpoint, imageLoras, wanLoras,
+  childTags, parentId,       // branching hierarchy
+  aPosePrompt,
+  media: {
+    aposes: [{ url, sourceUrl, prompt, createdAt }], activeAPoseIdx,
+    charViewsSheets: [{ id, source, sheetUrl, refSheetUrl, views: { key: { url, urlNoBg, kind, ... } }, createdAt }],
+    activeCharViewsIdx
+  }
 }
 ```
+Ref Sheet and Multiview share one sheet object: `sheetUrl` is the multi-view contact sheet (consumed by the showcase), `refSheetUrl` is the reference-grid composite, and `views[...]` cells are shared across both views.
 
-**Project Management** — Storage keys: `bw_projects`, `bw_active_project`
-
-| Function | Returns | Description |
-|----------|---------|-------------|
-| `SB.loadProjects()` | `Project[]` | All projects |
-| `SB.saveProjects(list)` | void | Save projects |
-| `SB.getActiveProjectId()` | `string\|null` | Current project ID |
-| `SB.setActiveProjectId(id)` | void | Switch project |
-| `SB.createProject(name)` | `Project` | Create + auto-activate |
-| `SB.deleteProject(id)` | void | Delete project + associated shots |
-| `SB.renameProject(id, name)` | void | Rename project |
-
-**Storyboard Shots** — Storage key: `bw_shots_{projectId}`
-
-| Function | Returns | Description |
-|----------|---------|-------------|
-| `SB.loadStoryboardShots()` | `Shot[]` | Shots for active project |
-| `SB.saveStoryboardShots(shots)` | void | Save shots |
-
-**Shot Object:**
-```javascript
-{
-  id: "shot_abc123",
-  label: "Shot 01",
-  styleId: "styles_xxx",       // entity references (nullable)
-  characterId: "characters_xxx",
-  locationId: "locations_xxx",
-  actionId: "actions_xxx",
-  styleVariant: "",            // variant tag or empty
-  characterVariant: "",
-  locationVariant: "",
-  actionVariant: "",
-  notes: "",
-  // Ren'Py fields
-  sceneLabel: "classroom_day",
-  speaker: "Alice",
-  dialogue: "Hello there!",
-  expression: "happy",
-  renpyTransition: "dissolve",
-  renderMode: "scene",         // "scene" | "sprite" | "bg"
-  // Generation state (set after image gen)
-  imageUrl: "/view?filename=...",
-  videoUrl: "/view?filename=...",
-  transitionVideoUrl: "/view?filename=...",
-  steps: { "2": [url], "3": [url] },
-  params: { seed: 12345, ... },
-  _viewStep: 1,               // UI state: which step is displayed
-  _baseImageUrl: "...",        // original base image (before edits)
-}
-```
-
-**Gallery Persistence (Legacy)** — Storage key: `bw_gallery_{type}`
-
-| Function | Returns | Description |
-|----------|---------|-------------|
-| `SB.loadGallery(type, entityId)` | `GalleryItem[]` | Gallery for entity |
-| `SB.saveGallery(type, entityId, list)` | void | Save gallery |
-| `SB.addImageToGallery(type, entityId, url, meta, params)` | `GalleryItem[]` | Push image |
-| `SB.addImageToAllGalleries(url, meta, params)` | void | Add to all referenced entity galleries |
-| `SB.getLatestGalleryImage(type, entityId)` | `string\|null` | Most recent URL |
-| `SB.addEditToGalleryItem(baseUrl, meta, editEntry)` | void | Attach edit result |
-| `SB.addVideoToGalleryItem(baseUrl, meta, videoEntry)` | void | Attach video result |
-| `SB.findGalleryItemByUrl(url)` | `{item, galleryType, entityId}\|null` | Find owner |
-| `SB._updateGalleryItemSteps(item)` | void | Sync step data across all galleries |
-
-**Gallery Item:**
-```javascript
-{
-  id: "img_abc123",
-  url: "/view?filename=ComfyUI_00042.png&type=output",
-  createdAt: 1713300000000,
-  meta: { style: {id,name,tag}, character: {...}, location: {...}, action: {...} },
-  params: { seed: 12345 },
-  steps: { "1": [url], "2": [url], "3": [url] },
-  edits: [{ type: "instruct"|"inpaint"|"camera", url, prompt, createdAt }],
-  videos: [{ url, prompt, createdAt }]
-}
-```
-
-**Settings** — Storage key: `bw_settings`
-
-| Function | Returns | Description |
-|----------|---------|-------------|
-| `SB.loadSettings()` | `object` | Merged defaults + localStorage |
-| `SB.saveSettings(settings)` | void | Save full settings |
-| `SB.getSetting(key)` | `any` | Get single value |
-
-`SB.SETTINGS_DEFAULTS` contains all defaults organized in groups: Connection (comfyUrl, apiBaseUrl), Image (seed, width, height, checkpoint, upscale factor/steps), Video (seed, width, height, length, cfg, frameRate, ltxModel), Ollama (url, model, seed, temperature), Node IDs (all workflow node mappings), and Path Tokens (compositions, angles as CSV).
-
-**Global In-Memory State:**
-
-| Property | Description |
-|----------|-------------|
-| `SB.state.activeFeature` | Current tab ID |
-| `SB.state.activeEntity` | Proxy tracking active entity ID per type: `{ styles, characters, locations, actions }` |
-| `SB.state.storyboardShots` | In-memory shot array for active project |
-| `SB.lastStepOutputs` | `{ "type:id": { "1": [urls], "2": [...], "3": [...] } }` — step outputs per entity |
-| `SB.lastStepSelected` | Tracks which step is displayed per entity |
+### Storage keys (`SB.db`)
+| Key | Contents |
+|-----|----------|
+| `bw_entities_{type}` | Entities per type |
+| `bw_assets_{projectId}` | Unified asset registry |
+| `bw_projects`, `bw_active_project` | Projects + selection |
+| `bw_shots_{projectId}` | Shots per project |
+| `bw_scene_rosters_{projectId}` | Scene rosters |
+| `bw_settings` | User settings |
+| `bw_active_feature`, `bw_active_entities` | UI state |
+| `bw_active_jobs` | In-flight jobs (resume) |
+| `bw_showcase_{entityId}_{sheetIdx}` | Per-sheet showcase resume record |
+| `bw_refsheet_{entityId}`, `bw_viewjob_{promptId}` | Ref-sheet / per-cell resume records |
 
 ---
 
-### main.js — Navigation & Feature Routing
+## Backend API
 
-Entry point. Renders the sidebar navigation and dispatches to the appropriate renderers when features change.
-
-| Function | Description |
-|----------|-------------|
-| `SB.NAV` | Navigation structure with Storyboard and Library (Styles, Characters, Locations, Actions) groups |
-| `SB.renderNav()` | Render left sidebar nav buttons |
-| `SB.setActiveFeature(featureId)` | Switch feature, persist to sessionStorage, re-render panels |
-| `SB.renderFeaturePanels(featureId)` | Dispatch: "storyboard" → editor+preview, entity types → entityEditor+entityPreview, "settings" → settingsPanel |
-| `SB.updateActiveSideTabs()` | Update visual active states in nav |
-
-**Initialization (DOMContentLoaded):** Render nav, set active feature, test connection, wire settings toggle.
-
----
-
-### api.js — Backend URL Helpers
-
-| Function | Returns | Description |
-|----------|---------|-------------|
-| `SB.getComfyUrl()` | `string` | Trimmed ComfyUI URL from settings |
-| `SB.getApiBaseUrl()` | `string` | Trimmed backend API base URL |
-| `SB.getApiRunUrl()` | `string` | Legacy: `{apiBase}/api/run` |
-| `SB.testConnection()` | `Promise<boolean>` | Calls `/api/system-ping`, updates status indicator |
-
-All backend calls include the `x-comfyui-url` header for CORS bypass.
-
----
-
-### comfy-ws.js — Multi-Job WebSocket Client
-
-Manages a single shared WebSocket connection to ComfyUI, routing progress/preview events to multiple concurrent jobs. Handles binary preview frames with automatic image format detection and GIF loop patching.
-
-**Public API:**
-
-| Function | Description |
-|----------|-------------|
-| `SB.comfyWs.track(comfyUrl, clientId, promptId, callbacks)` | Track a job on the shared WS. Callbacks: `{ onNode, onProgress, onPreview, onComplete }` |
-| `SB.comfyWs.untrack(promptId)` | Stop tracking one job (WS stays open) |
-| `SB.comfyWs.start(comfyUrl, clientId, promptId, callbacks)` | Stop all, track one (backward compat) |
-| `SB.comfyWs.stop()` | Stop everything — all jobs + close WS |
-
-**Callback Signatures:**
-
-| Callback | Data | Description |
-|----------|------|-------------|
-| `onNode(info)` | `{ node }` | Currently executing node ID |
-| `onProgress(info)` | `{ step, totalSteps, percent }` | KSampler progress |
-| `onPreview(data)` | `{ url, mime, fromNode? }` | Preview image (blob URL or patched GIF blob) |
-| `onComplete(data)` | `{ prompt_id }` | Job execution finished |
-
-**Internal Architecture:**
-
-- **Message routing:** JSON messages contain `prompt_id` and are routed to the matching tracked job. Binary frames have no prompt_id and route to `_activePromptId` (most recently queued).
-- **Auto-reconnect:** On unexpected close, reconnects with exponential backoff (max 12 attempts). All tracked jobs survive reconnection.
-- **Poll fallback:** Each tracked job gets a 2.5s polling timer that calls `/api/history/{promptId}` as a safety net if WS misses the completion event.
-- **Binary preview handling:** Scans for image magic bytes (JPEG `FF D8 FF`, PNG `89 50 4E 47`, GIF `47 49 46 38`, WebP `52 49 46 46...57 45 42 50`) in the first 1024 bytes. Skips ComfyUI/VHS headers automatically.
-- **GIF loop patching (`_patchGifLoop`):** VHS animated GIF previews often have loop count = 1 (play once). The code finds the NETSCAPE 2.0 application extension block and sets the loop count bytes to 0 (infinite loop) before creating the blob URL.
-- **Executed event handling:** When VHS emits a GIF preview via the `executed` JSON event, the code fetches the GIF from the `/view` URL, patches it for infinite looping, and emits it as a patched blob URL.
-
-**Image Format Detection (`detectMime`):**
-
-| Magic Bytes | Format |
-|-------------|--------|
-| `89 50 4E 47` | PNG |
-| `FF D8 FF` | JPEG |
-| `47 49 46 38` | GIF |
-| `52 49 46 46 ... 57 45 42 50` | WebP |
-| `42 4D` | BMP |
-
----
-
-### jobs.js — Centralized Job Manager
-
-Event-driven job lifecycle manager. Wraps `comfy-ws.js` with higher-level abstractions: job types, result extraction, persistence across page reloads.
-
-**Job Object:**
-```javascript
-{
-  id: "job_abc123",
-  type: "image"|"video"|"edit_instruct"|"edit_inpaint"|"edit_camera"|"apose"|"video_prompt"|"transition",
-  shotIdx: number | null,
-  entityId: string | null,
-  entityType: string | null,
-  promptId: "comfyui-prompt-uuid",
-  comfyUrl: "http://127.0.0.1:8188",
-  percent: 0-100,
-  status: "Sampling step 5/20...",
-  previewUrl: "blob:...",
-  result: { outputs, seed, imageUrl|videoUrl|editUrl|text, histData },
-  error: string | null,
-  createdAt: timestamp,
-  completedAt: timestamp | null,
-  meta: { /* arbitrary */ }
-}
-```
-
-**Public API:**
-
-| Function | Returns | Description |
-|----------|---------|-------------|
-| `SB.jobs.on(event, callback)` | `unsubscribe()` | Listen to: "start", "node", "progress", "preview", "fetching", "complete", "error" |
-| `SB.jobs.start(opts)` | `string` (jobId) | Create + track job. Opts: `{ type, shotIdx?, entityId?, entityType?, comfyUrl, clientId, promptId, meta?, onComplete?, onError?, ... }` |
-| `SB.jobs.getAll()` | `Job[]` | All jobs |
-| `SB.jobs.getActive()` | `Job[]` | In-progress jobs |
-| `SB.jobs.getById(jobId)` | `Job\|null` | Get by ID |
-| `SB.jobs.getForShot(shotIdx, type?)` | `Job\|null` | First active job for shot |
-| `SB.jobs.getForEntity(entityId, type?)` | `Job\|null` | First active job for entity |
-
-**Result Extraction by Type:**
-
-| Job Type | Result Field | Source |
-|----------|-------------|--------|
-| `image` | `result.imageUrl` | `outputs[0]` — first output URL |
-| `video`, `transition` | `result.videoUrl` | `SB._extractVideoUrl()` — searches VHS_VideoCombine/SaveVideo nodes |
-| `edit_*` | `result.editUrl` | `SB._extractEditUrl()` — searches SaveImage node output |
-| `video_prompt` | `result.text` | `_extractTextOutput()` — ShowText node 9 |
-
-**Persistence:** Active jobs (non-completed, < 30 min old) saved to `bw_active_jobs` in localStorage. Restored on page load and re-tracked via WS polling.
-
----
-
-### assets.js — Unified Asset Registry
-
-Single source of truth for all generated media. Replaces fragmented per-entity gallery storage with a project-scoped asset store.
-
-**Asset Object:**
-```javascript
-{
-  id: "asset_abc_xyz",
-  url: "/view?filename=...",
-  type: "image"|"video"|"edit"|"apose"|"sprite"|"bg",
-  shotIdx: number | null,
-  shotId: string | null,
-  renderMode: "scene"|"sprite"|"bg" | null,
-  sourceEntity: {
-    style: { id, name, tag } | null,
-    character: { id, name, tag } | null,
-    location: { id, name, tag } | null,
-    action: { id, name, tag } | null
-  },
-  params: { seed, ... } | null,
-  prompt: string | null,
-  expression: string | null,
-  sceneLabel: string | null,
-  parentUrl: string | null,        // for edits/videos: the source image
-  meta: { editType: "instruct"|"inpaint"|"camera" },
-  createdAt: timestamp
-}
-```
-
-**Public API:**
-
-| Function | Returns | Description |
-|----------|---------|-------------|
-| `SB.assets.add(asset)` | `Asset` | Add or merge (dedup by URL). Auto-syncs to legacy gallery (except videos). |
-| `SB.assets.addEdit(parentUrl, editUrl, editType, prompt)` | `Asset` | Add edit linked to parent image |
-| `SB.assets.addVideo(shotImageUrl, videoUrl, prompt)` | `Asset` | Add video linked to shot image |
-| `SB.assets.query(filters)` | `Asset[]` | Filter by `{ type?, renderMode?, entityId?, shotIdx?, sceneLabel? }`. Newest first. |
-| `SB.assets.getByUrl(url)` | `Asset\|null` | Lookup by URL |
-| `SB.assets.getById(id)` | `Asset\|null` | Lookup by ID |
-| `SB.assets.getEditsFor(parentUrl)` | `Asset[]` | All edits of a base image |
-| `SB.assets.getVideosFor(parentUrl)` | `Asset[]` | All videos of a base image |
-| `SB.assets.renpyManifest()` | `Manifest` | Ren'Py-ready manifest with clean filenames organized into `{ sprites, backgrounds, scenes, edits, videos }` |
-
-**Storage:** `bw_assets_{projectId}` — JSON array, newest first.
-
-**Migration:** Auto-migrates from old per-entity gallery format on first load. Imports all gallery items, edits, and videos with dedup.
-
-**Legacy Sync:** New image/edit assets are synced back to the old per-entity gallery format for backward compatibility. Video assets are excluded from legacy sync (they're stored in `galleryItem.videos[]` via `addVideoToGalleryItem`).
-
----
-
-### ui/dom.js — DOM Helpers
-
-| Function | Description |
-|----------|-------------|
-| `SB.$(selector)` | `document.querySelector` wrapper |
-| `SB.$$(selector)` | `Array.from(document.querySelectorAll)` wrapper |
-| `SB.escapeHtml(str)` | Escape `&`, `<`, `>`, `"`, `'` for safe HTML insertion |
-
----
-
-### ui/icons.js — SVG Icon Library
-
-Inline SVG icon rendering using Lucide-style paths.
-
-| Function | Returns | Description |
-|----------|---------|-------------|
-| `SB.icon(name, size?)` | `string` (SVG) | Render icon. Default size 16px. 40+ icons available. |
-| `SB.iconLabel(iconName, text, iconSize?)` | `string` (HTML) | `<span class="icon-label">icon text</span>` |
-
-Available icons: film, palette, user, map-pin, zap, settings, plus, trash, x, check, save, download, upload, refresh-cw, edit, copy, eraser, play, video, image, camera, sparkles, wand, layers, grid, layout, move, message-square, smile, tag, bookmark, type, body, clapperboard, git-branch, shuffle, monitor, sliders, paintbrush, file-text, wifi, chevron-right, arrow-right.
-
----
-
-### ui/forms.js — Form Handlers
-
-**LoRA Row Management:**
-
-| Function | Description |
-|----------|-------------|
-| `SB.addImageLoraRow(container, initial?)` | Append image LoRA row (path + strength) |
-| `SB.addWanLoraRow(container, initial?)` | Append WAN LoRA row (path + strength + lowmem flag) |
-| `SB.wireLoraRow(row, container)` | Wire remove button behavior |
-| `SB.collectLorasFromForm(form)` | Extract `{ imageLoras, wanLoras }` arrays from form |
-
-**Entity Form:** `SB.handleEntityFormSubmit(event)` — Collects all fields (name, tag, desc1, desc2, notes, checkpoint, imageLoras, wanLoras, variants), creates or updates entity, re-renders panels.
-
-**Storyboard Form:** `SB.handleStoryboardSubmit(event)` — Collects shot data (scene label, entity IDs, variants, Ren'Py fields, render mode), creates shot object, saves, preserves form selections for the next shot.
-
----
-
-### ui/panels.js — Main Panel Renderers
-
-The largest module. Renders left (control) and right (generation/preview) panels for all features.
-
-**Entity Editor (Left Panel):**
-
-| Function | Description |
-|----------|-------------|
-| `SB.renderEntityEditor(type, title, subtitle)` | Card strip of entities + full form with LoRA rows, variants, etc. |
-| `SB.buildEntityCardStrip(type, entities, activeEntity)` | Render clickable entity card strip HTML |
-
-**Entity Preview (Right Panel):**
-
-| Function | Description |
-|----------|-------------|
-| `SB.renderEntityPreview(type, title)` | Wildcard mapping snippet + quick-image generator + step gallery + A-pose (chars only) + full gallery |
-
-**Storyboard Editor (Left Panel):**
-
-| Function | Description |
-|----------|-------------|
-| `SB.renderStoryboardEditor()` | Project bar + shot form with card pickers, variant chips, Ren'Py fields, export/clear buttons |
-
-**Storyboard Preview (Right Panel):**
-
-| Function | Description |
-|----------|-------------|
-| `SB.renderStoryboardPreview()` | Visual shot cards with thumbnails, entity chips, generation buttons, transition arrows with video gen |
-
-**Shot Detail Overlay:**
-
-| Function | Description |
-|----------|-------------|
-| `SB._showShotDetail(shotIdx)` | Modal: step card fan, refine/upscale buttons, video gen, edit tools, metadata, update/delete controls |
-
-**Generation Functions:**
-
-| Function | Description |
-|----------|-------------|
-| `SB._generateShotImage(shotIdx)` | Queue step 1 image for a shot |
-| `SB._generateShotVideo(shotIdx)` | Queue LTX video from shot image |
-| `SB._showTransitionDetail(fromIdx, toIdx)` | Inline transition panel between two shots |
-| `SB._generateAPose(entity, btn)` | Generate neutral A-pose reference (characters only) |
-
-**Edit Tools:**
-
-| Function | Description |
-|----------|-------------|
-| `SB._showEditPanel(shotIdx, overlay)` | Tabbed edit panel: Instruct / Inpaint / Camera |
-
-**Ren'Py Export:**
-
-| Function | Description |
-|----------|-------------|
-| `SB.exportRenpy()` | Build .rpy script + asset manifest, POST to `/api/export/renpy`, download from ComfyUI |
-
-**Video URL Extraction:**
-
-| Function | Description |
-|----------|-------------|
-| `SB._extractVideoUrl(histData, promptId)` | Search VHS_VideoCombine/SaveVideo output nodes for video file URL |
-| `SB._extractEditUrl(histData, stage)` | Search SaveImage output for edit result URL |
-
----
-
-### ui/gallery.js — Gallery & Detail Viewer
-
-**Gallery Rendering:**
-
-| Function | Description |
-|----------|-------------|
-| `SB.renderEntityGallery(type, entityId)` | Filtered thumbnail grid with filter buttons (all/styles/chars/locations/actions) |
-| `SB.resolveImageUrl(url)` | Convert `/view?...` to full ComfyUI URL |
-
-**Image Detail Overlay:**
-
-| Function | Description |
-|----------|-------------|
-| `SB._showImageDetail(item, galleryItems, currentIdx)` | Modal: step card fan with peek effect, refine buttons, metadata line, "Add to Storyboard" action, edits bundle, videos bundle, side gallery navigation |
-
-**Quick Generation:**
-
-| Function | Description |
-|----------|-------------|
-| `SB.generateQuickImageForEntity(type, entityId, btn)` | Generate image using random BW path, store in `SB.lastStepOutputs`, update gallery |
-
-**Refinement:**
-
-| Function | Description |
-|----------|-------------|
-| `SB._refineImage(item, galleryItems, currentIdx, overlay, step)` | Queue step 2/3 refinement, update `item.steps`, sync across galleries |
-
-**Gallery State:**
-
-| Property | Description |
-|----------|-------------|
-| `SB._galleryFilter` | Active filter: `"all"\|"styles"\|"characters"\|"locations"\|"actions"` |
-
----
-
-### ui/mappings.js — BranchingWildcard Mapping Builders
-
-Builds the hierarchical wildcard mapping strings that feed into the BranchingWildcard ComfyUI node.
-
-**Mapping Tree Structure:**
-```
-Styles (root) → Compositions → Angles → Characters → Actions → Locations (leaf)
-```
-
-| Function | Target Node | Description |
-|----------|-------------|-------------|
-| `SB.buildBranchingWildcardMapping(libs)` | — | Build combined mapping string from all entity libraries |
-| `SB.buildActionsMapping(libs)` | — | Actions-only mapping (legacy) |
-| `SB.buildImageLoraMapping(libs)` | Node 108 | Image LoRA mapping: `tag:lora1@strength1,lora2@strength2` per line |
-| `SB.buildWanLoraMapping(libs)` | — | WAN LoRA mapping (includes `:lowmem` flag where set) |
-| `SB.buildCombinedMapping(libs)` | Node 108 | Full combined mapping: Styles + Compositions + Angles + Entities with inline descriptions |
-| `SB.buildWildcardPreviewSnippet(entity)` | — | Readable preview of entity mapping + LoRAs for the editor |
-
-**BranchingWildcard Format Rules:**
-
-1. Only lines containing `>` are processed (lines without `>` are silently ignored).
-2. Format: `tag:desc1:desc2>child1|child2|child3`
-3. Descriptions attach via `:` — `tag:image prompt:video prompt`
-4. Children on the right side of `>`, separated by `|`.
-5. Path tokens joined with `>` traverse the tree deterministically.
-6. Leaf node descriptions must appear inline as children — standalone definition lines are skipped by the parser.
-
----
-
-### ui/settings.js — Settings Panel
-
-| Function | Description |
-|----------|-------------|
-| `SB.renderSettingsPanel()` | Full settings page: Connection, Image, Video, Ollama, Node IDs, Path Tokens |
-| `SB.setStatus(connected)` | Update connection status indicator (green dot / orange dot) |
-| `SB.wireConnectionButton()` | Wire test button to `SB.testConnection()` |
-
----
-
-### ui/camera-control-3d.js — 3D Camera Angle Picker
-
-Interactive Three.js viewport for selecting camera angle presets. Used by the camera edit tool.
-
-**Preset Grid:** 8 azimuth × 4 elevation × 3 distance = 96 possible presets.
-
-| Dimension | Presets |
-|-----------|---------|
-| Azimuth | front, front-right, right, back-right, back, back-left, left, front-left |
-| Elevation | low angle, eye level, high angle, overhead |
-| Distance | close-up, medium shot, wide shot |
-
-**Public API:**
-
-| Function | Description |
-|----------|-------------|
-| `SB.CameraControl3D.init(containerId, callbacks)` | Initialize 3D view. Callbacks: `{ onAzimuthChange, onElevationChange, onDistanceChange, onChange }` |
-
-Three colored arcs for drag interaction: green (azimuth), pink (elevation), amber (distance). Snaps to nearest preset on release.
-
----
-
-## Backend Reference
-
-### Pydantic Models (`models.py`)
-
-| Model | Fields | Used By |
-|-------|--------|---------|
-| `StageParams` | positive/negative prompt, seed, width, height, mapping_styles, image_lora_mapping, lora_mapping, path, checkpoint, latent_filename, input_image, save_latent_prefix | Image workflows |
-| `VideoParams` | positive/negative prompt, seed, width, height, length, steps, cfg, frame_rate, ltx_model, start_image, end_image | Video workflows |
-| `EditParams` | positive/negative prompt, edit_instruction, seed, steps, cfg, denoise, checkpoint, flux_model, qwen_model, camera_prompt, lora_name, lora_strength, source_image, mask_image | Edit workflows |
-| `PromptGenParams` | keywords, source_image, ollama_url, ollama_model, ollama_seed, ollama_enable_seed, ollama_temperature, system_prompt, resize_width, resize_height | Ollama prompt gen |
-| `LoRAItem` | name, strength_model, strength_clip | LoRA stacking |
-| `RunPayload` | stage, params (StageParams) | Legacy `/api/run` |
-
-### Parameter Maps (`param_maps.py`)
-
-Maps logical parameter names to ComfyUI workflow node paths `(nodeId, "inputs", fieldName)`.
-
-| Map | Workflow | Key Nodes |
-|-----|----------|-----------|
-| `IMAGE_FIRST_PARAM_MAP` | `image_firstpass.json` | Seed(82), Size(99), Mapping(108), BW(93), Checkpoint(83), SaveLatent(200) |
-| `IMAGE_SECOND_PARAM_MAP` | `image_secondpass.json` | Same base + LoadLatent(201) |
-| `IMAGE_THIRD_PARAM_MAP` | `image_thirdpass.json` | Same base + LoadImage(202) |
-| `VIDEO_PROMPT_PARAM_MAP` | `video_prompt.json` | Ollama(1), LoadImage(2), Resize(3), Keywords(4), SystemPrompt(6), Options(7) |
-| `VIDEO_SINGLE_PARAM_MAP` | `video_single.json` | Prompt(121/110), Seed(115), Size(197), Frames(112), FPS(129/130), CFG(128), UNET(215), LoRAs(132/184), StartImage(195) |
-| `VIDEO_TRANSITION_PARAM_MAP` | `video_transition.json` | Same as single + end_image placeholder |
-| `EDIT_INSTRUCT_PARAM_MAP` | `edit_instruct.json` | Prompt(112), Seed/Steps/CFG(106), Source(41), UNET(108), Lightning LoRA(102) |
-| `EDIT_INPAINT_PARAM_MAP` | `edit_inpaint.json` | Same as instruct + Mask(42) |
-| `EDIT_CAMERA_PARAM_MAP` | `edit_camera.json` | CameraPrompt(112), Angles LoRA(109), Source(41), UNET(108) |
-
-### API Endpoints
+All endpoints accept an `x-comfyui-url` header to override the ComfyUI target.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/system-ping` | Health check (proxies to ComfyUI `/system_stats`) |
-| GET | `/api/config` | Stage defaults from workflow configuration |
-| POST | `/api/queue` | Queue a workflow, return `{ prompt_id }` immediately |
-| POST | `/api/run` | Queue workflow and poll until complete (legacy) |
-| GET | `/api/history/{prompt_id}` | Get execution history, outputs, and metadata |
-| POST | `/api/refine` | Re-run step 1 with latent saving |
-| POST | `/api/refine/step2` | Queue step 2 (LoadLatent → upscale + detail) |
-| POST | `/api/refine/step3` | Queue step 3 (LoadImage → iterative upscale) |
-| POST | `/api/video/single` | Generate video from single image |
-| POST | `/api/video/transition` | Generate transition video from two images |
-| POST | `/api/edit/instruct` | Instruction-based image edit |
-| POST | `/api/edit/inpaint` | Inpaint with mask |
-| POST | `/api/edit/camera` | Camera angle adjustment |
-| POST | `/api/export/renpy` | Download assets + save .rpy script to exports directory |
-
-All endpoints accept `x-comfyui-url` header to override the default ComfyUI URL.
-
----
-
-## Data Flow Examples
-
-### Entity → Quick Image → Gallery
-
-```
-User fills entity form → SB.handleEntityFormSubmit() → saves to localStorage
-  → User clicks "Quick image"
-  → SB.generateQuickImageForEntity()
-    → SB.buildCombinedMapping(libs) → mapping string for BW node
-    → Random path: pick entities + composition + angle
-    → POST /api/queue { stage: "image_first", params: { mapping, path, seed, ... } }
-    → Backend loads image_firstpass.json, injects params via IMAGE_FIRST_PARAM_MAP
-    → Returns { prompt_id }
-  → SB.jobs.start({ type: "image", promptId, ... })
-    → SB.comfyWs.track() → WebSocket progress/preview/complete events
-  → onProgress → update percent bar
-  → onPreview → show preview image (blob URL, GIF patched for loop)
-  → onComplete → SB.jobs fetches /api/history → extracts output URL
-    → SB.addImageToAllGalleries(url, meta, params)
-    → SB.assets.add({ url, type: "image", sourceEntity, ... })
-    → Gallery re-renders with new thumbnail
-```
-
-### Shot → Step Refinement → Video
-
-```
-User creates shot (entity picks + Ren'Py fields)
-  → SB.handleStoryboardSubmit() → saves shot to bw_shots_{projectId}
-
-User clicks (+) on shot card
-  → SB._generateShotImage(shotIdx) → queues step 1
-  → onComplete → shot.imageUrl set, thumbnail renders
-
-User clicks "Refine to Step 2"
-  → SB._refineImage(item, ..., 2)
-  → POST /api/refine/step2 { latent from step 1 }
-  → onComplete → shot.steps["2"] updated
-
-User clicks "Generate Video"
-  → SB._generateShotVideo(shotIdx)
-  → POST /api/video/single { start_image: shot image, prompt: desc2 fields }
-  → onPreview → animated GIF preview (loop-patched)
-  → onComplete → shot.videoUrl set
-    → SB.assets.addVideo(imageUrl, videoUrl, prompt)
-    → SB.addVideoToGalleryItem(baseUrl, meta, { url, prompt })
-```
-
-### Ren'Py Export
-
-```
-User clicks export icon
-  → SB.exportRenpy()
-  → Iterates shots, builds Ren'Py image definitions + script
-  → Categorizes by renderMode: "sprite" → characters/, "bg" → bg/, "scene" → cg/
-  → POST /api/export/renpy { project_name, assets: [{url, filename}], rpy_content }
-  → Backend downloads each asset from ComfyUI → saves to exports/{project}/game/images/
-  → Saves .rpy script alongside
-  → Returns { path, downloaded, errors }
-```
+| GET | `/api/health`, `/api/system-ping` | Health / ComfyUI ping |
+| GET | `/api/config` | Stage defaults |
+| GET | `/api/history/{prompt_id}` | Execution history / outputs |
+| GET | `/api/view`, `/api/comfyui/view`, `/api/comfyui/thumb` | Image proxy / thumbnails |
+| POST | `/api/queue` | Queue a workflow → `{ prompt_id }` |
+| POST | `/api/run` | Queue + poll (legacy) |
+| POST | `/api/interrupt`, `/api/queue/cancel` | Cancel running / queued jobs |
+| POST | `/api/refine`, `/api/refine/step2`, `/api/refine/step3` | Image refinement passes |
+| POST | `/api/video/single`, `/api/video/transition` | LTX image-to-video / transition |
+| POST | `/api/video/wan-svi-chain`, `/api/video/ltx-chain` | Multi-shot chains |
+| POST | `/api/video/showcase/pass1`, `/pass2` | Character showcase (WAN, 2-pass) |
+| POST | `/api/video/prompt` | Ollama vision → prompt text |
+| POST | `/api/edit/instruct`, `/inpaint`, `/camera`, `/color-paint`, `/outpaint` | Image edits (Qwen) |
+| POST | `/api/edit/remove-bg`, `/api/sam/segment` | Background removal / segmentation |
+| POST | `/api/edit/translate-zh`, `/api/draft_prompt` | Prompt helpers |
+| POST | `/api/export/renpy`, `/api/export/training-data` | Exports |
+| WS | `/ws/comfyui` | Proxied ComfyUI WebSocket (progress/preview) |
 
 ---
 
-## BranchingWildcard Mapping Format
+## BranchingWildcard mapping format
 
-The BW parser only processes lines containing `>`. Each line defines parent-to-child relationships:
+The BW parser only processes lines containing `>`. Each line defines parent→child relationships; descriptions attach with `:`.
 
 ```
 Styles>cinematic|anime
@@ -830,59 +283,29 @@ cinematic:cinematic lighting, dramatic shadows>Full|portrait
 Full>side|high|dutch
 side>alice|bob
 alice:a woman with red hair, blue dress>walking|standing
-walking:walking slowly through the scene>PARK:outdoor park with cherry blossoms|CITY:busy city street at night
+walking:walking slowly>PARK:outdoor park|CITY:city street at night
 ```
 
-Key rules:
-
-1. Lines without `>` are silently ignored.
-2. Tags use `:` to attach descriptions: `tag:desc1` or `tag:desc1:desc2` (desc1 = image, desc2 = video/motion).
+Rules:
+1. Lines without `>` are ignored.
+2. `tag:desc1` or `tag:desc1:desc2` (desc1 = image, desc2 = video/motion).
 3. Children appear right of `>`, separated by `|`.
-4. Leaf node descriptions must appear inline as children of their parent — standalone definition lines are skipped.
-5. The frontend sends an explicit path (e.g., `Styles>cinematic>Full>side>alice>walking>PARK`) to ensure deterministic selection.
-6. The BW node concatenates all descriptions along the path into the final prompt.
+4. Leaf descriptions must appear inline as children — standalone definition lines are skipped.
+5. The frontend sends an explicit path (e.g. `Styles>cinematic>Full>side>alice>walking>PARK`) for deterministic selection; the node concatenates all descriptions along the path.
 
 ---
 
-## Workflow Customization
+## Workflow customization
 
-The workflow JSON files in `workflows/` are standard ComfyUI API format. To customize:
+The files in `workflows/` are standard ComfyUI **API-format** exports. To customize:
+1. Build the workflow in ComfyUI and export via *Save (API Format)*.
+2. Replace the corresponding JSON file.
+3. Update node IDs in Settings and the mapping in `backend/app/param_maps.py` if they changed.
 
-1. Design your workflow in ComfyUI.
-2. Export it via "Save (API Format)".
-3. Replace the corresponding JSON file.
-4. Update the node IDs in Settings (Advanced panel) if they changed.
-5. Update `param_maps.py` if the parameter → node mapping changed.
-
-The backend injects parameters by node ID path (e.g., node `"82"` → `inputs.seed`).
-
----
-
-## Data Storage
-
-All frontend data is stored in the browser's localStorage:
-
-| Key Pattern | Contents |
-|-------------|----------|
-| `bw_entities_{type}` | Entity definitions per type (styles, characters, locations, actions) |
-| `bw_gallery_{type}` | Legacy per-entity image galleries (auto-synced from asset registry) |
-| `bw_assets_{projectId}` | Unified asset registry — all images, videos, edits |
-| `bw_projects` | List of storyboard projects |
-| `bw_active_project` | Currently selected project ID |
-| `bw_shots_{projectId}` | Shots array per project |
-| `bw_settings` | All user-configurable settings |
-| `bw_active_jobs` | Persisted in-progress jobs (restored on reload) |
-
----
-
-## Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `COMFYUI_URL` | `http://127.0.0.1:8188` | ComfyUI server URL (overridden by settings or `x-comfyui-url` header) |
+The backend injects parameters by node-ID path (e.g. node `"82"` → `inputs.seed`).
 
 ---
 
 ## License
 
-This project is provided as-is for personal and creative use.
+Provided as-is for personal and creative use.

@@ -371,6 +371,18 @@ SB.assets = (function () {
                     prompt: a.prompt || "",
                     createdAt: a.createdAt,
                 });
+            } else if (a.type === "apose" && a.parentUrl) {
+                // A-Pose generated from a source image — nest under it like an
+                // edit. Aposes without a parentUrl (older ones) fall through to
+                // the base-image branch and remain standalone books.
+                var apPUrl = a.parentUrl;
+                if (!editsByParent[apPUrl]) editsByParent[apPUrl] = [];
+                editsByParent[apPUrl].push({
+                    url: a.url,
+                    type: "apose",
+                    prompt: a.prompt || "",
+                    createdAt: a.createdAt,
+                });
             } else if (a.type === "image" || a.type === "apose") {
                 var step = (a.params && a.params._step) || 1;
                 var promptId = (a.params && a.params._step1_prompt_id) || null;
@@ -385,6 +397,17 @@ SB.assets = (function () {
             }
         });
 
+        // Helper: index every URL a book owns (base + each step) so edits/videos
+        // made on a refined (step 2/3) image still resolve back to the book.
+        var urlToBook = {};
+        function _indexBook(book) {
+            if (book.url) urlToBook[book.url] = book;
+            Object.keys(book.steps || {}).forEach(function (s) {
+                var u = Array.isArray(book.steps[s]) ? book.steps[s][0] : book.steps[s];
+                if (u) urlToBook[u] = book;
+            });
+        }
+
         // 3. Build book entries from base images
         var books = bases.map(function (base) {
             var promptId = (base.params && base.params._step1_prompt_id) || null;
@@ -394,16 +417,18 @@ SB.assets = (function () {
                 delete stepMap[promptId]; // consumed
             }
 
-            return {
+            var book = {
                 id: base.id,
                 url: base.url,
                 createdAt: base.createdAt,
                 meta: base.sourceEntity || null,
                 params: base.params || null,
                 steps: steps,
-                edits: editsByParent[base.url] || [],
-                videos: videosByParent[base.url] || [],
+                edits: [],
+                videos: [],
             };
+            _indexBook(book);
+            return book;
         });
 
         // 4. Any un-consumed step entries (orphaned refinements) become their own books
@@ -412,18 +437,52 @@ SB.assets = (function () {
             // Use the lowest available step URL as base
             var baseUrl = stepUrls["2"] || stepUrls["3"];
             if (baseUrl) {
-                books.push({
+                var book = {
                     id: "orphan_" + pid,
                     url: baseUrl,
                     createdAt: Date.now(),
                     meta: null,
                     params: null,
                     steps: stepUrls,
-                    edits: editsByParent[baseUrl] || [],
-                    videos: videosByParent[baseUrl] || [],
-                });
+                    edits: [],
+                    videos: [],
+                };
+                _indexBook(book);
+                books.push(book);
             }
         });
+
+        // 5. Attach edits/videos to their parent book by parent URL — matching
+        //    the base image OR any of its refined steps. Derivatives whose parent
+        //    image isn't among this entity's books (e.g. parent never synced to
+        //    the registry) surface as their own standalone book so they stay
+        //    visible instead of silently disappearing from the gallery.
+        function _attach(byParent, key) {
+            Object.keys(byParent).forEach(function (pUrl) {
+                var items = byParent[pUrl];
+                var book = urlToBook[pUrl];
+                if (book) {
+                    book[key] = book[key].concat(items);
+                    return;
+                }
+                if (!pUrl || pUrl === "_orphan") return;
+                var standalone = {
+                    id: "deriv_" + key + "_" + ((items[0] && items[0].createdAt) || Date.now()),
+                    url: pUrl,
+                    createdAt: (items[0] && items[0].createdAt) || Date.now(),
+                    meta: null,
+                    params: null,
+                    steps: {},
+                    edits: [],
+                    videos: [],
+                };
+                standalone[key] = items;
+                urlToBook[pUrl] = standalone; // so a sibling video/edit reuses it
+                books.push(standalone);
+            });
+        }
+        _attach(editsByParent, "edits");
+        _attach(videosByParent, "videos");
 
         return books;
     }

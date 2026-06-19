@@ -615,8 +615,8 @@ body {
 /* Panels */
 .control-panel { background:var(--surf); border:1px solid var(--border); border-radius:var(--r); color:var(--text); box-shadow:var(--shadow); }
 .generation-panel { background:var(--surf); border:1px solid var(--border); border-radius:var(--r); color:var(--text); box-shadow:var(--shadow); }
-.apose-panel { background:var(--surf2); border:1px solid var(--border); }
-.apose-panel--visible { display:flex; flex-direction:column; }
+.char-ref-panel { background:var(--surf2); border:1px solid var(--border); }
+.char-ref-panel--visible { display:flex; flex-direction:column; }
 
 /* Panel headers */
 .panel-header { color:var(--text); }
@@ -1118,6 +1118,38 @@ body {
     max-height: 140px;
 }
 
+/* Controls inside the grouped form sections / profile editor inherit the same
+   look (the per-row selector above doesn't reach them). Vertical resize only. */
+.entity-form .form-group input,
+.entity-form .form-group textarea,
+.entity-form .form-group select,
+.entity-form .profile-panel textarea,
+.entity-form .profile-panel input,
+.entity-form .prof-negative {
+    background: var(--surf);
+    border: 1.5px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    font-family: var(--font-b);
+    font-size: 0.8rem;
+    padding: 0.35rem 0.45rem;
+    outline: none;
+}
+.entity-form .form-group textarea,
+.entity-form .profile-panel textarea {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+    min-height: 52px;
+    max-height: 240px;
+}
+.entity-form .form-group input:focus,
+.entity-form .form-group textarea:focus,
+.entity-form .form-group select:focus,
+.entity-form .profile-panel textarea:focus,
+.entity-form .profile-panel input:focus,
+.entity-form .prof-negative:focus { border-color: var(--yellow); box-shadow: none; }
+
 .entity-form-actions {
     display: flex;
     justify-content: space-between;
@@ -1138,24 +1170,25 @@ body {
 }
 
 .lora-row {
-    display: grid;
-    grid-template-columns: 1.7fr 0.7fr auto;
-    gap: 0.25rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
     align-items: center;
 }
 
 .lora-row input {
     font-size: 0.78rem;
     padding: 0.28rem 0.35rem;
+    box-sizing: border-box;
 }
 
-.image-lora-row {
-    grid-template-columns: 1.7fr 0.7fr auto;
-}
-
-.wan-lora-row {
-    grid-template-columns: 1.5fr 0.6fr auto auto;
-}
+/* Fluid lora row: the path takes a full line, the rest wrap below and grow to
+   fill whatever width the panel has — no fixed column widths to clip. */
+.lora-row [data-role="lora-path"] { flex: 1 1 100%; min-width: 0; }
+.lora-row [data-role="lora-strength"] { flex: 1 1 5.5rem; min-width: 5rem; }
+.lora-row [data-role="lora-trigger"] { flex: 2 1 7rem; min-width: 0; }
+.lora-row label { flex: 0 0 auto; }
+.lora-row .lora-remove-btn { flex: 0 0 auto; }
 
 .lora-remove-btn {
     border: none;
@@ -1264,6 +1297,32 @@ body {
     flex: 1;
     min-width: 0;
 }
+/* 70/30 split: quick-gen + preview on the left, mapping on the right */
+.generation-columns .gen-col-main {
+    flex: 7 1 0;
+    min-width: 0;
+}
+.generation-columns .gen-col-mapping {
+    flex: 3 1 0;
+    min-width: 0;
+}
+.gen-col-mapping-label {
+    font-size: 0.62rem;
+    font-weight: 900;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--muted);
+    margin-bottom: 0.4rem;
+}
+/* Recent-images gallery sits on its own full-width row below the columns */
+.generation-gallery-row {
+    flex: 0 0 auto;
+    margin-top: 0.6rem;
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--border);
+    max-height: 30vh;
+    overflow-y: auto;
+}
 .generation-body {
     flex: 1;
     border-radius: 0.7rem;
@@ -1273,19 +1332,131 @@ body {
 }
 
 /* A-Pose standalone panel (between editor & preview) */
-.apose-panel {
+.char-ref-panel {
     display: none;              /* hidden by default */
     position: relative;
-    flex: 0 0 460px;
+    flex: 0 0 560px;
     border-radius: 1rem;
     overflow: hidden;
     background: #0c1322;
     border: 1px solid rgba(255,255,255,0.06);
     box-shadow: 0 2px 8px rgba(0,0,0,0.3);
 }
-.apose-panel--visible {
+.char-ref-panel--visible {
     display: flex;
     flex-direction: column;
+}
+/* Persistent top tab bar (Showcase / Ref Sheet / Training) — keeps the panel
+   nav in a consistent position instead of jumping top/bottom per view. */
+.char-ref-tabs {
+    display: flex;
+    gap: 0.25rem;
+    padding: 0.4rem 0.45rem;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+    flex: 0 0 auto;
+}
+.char-ref-tab {
+    flex: 1;
+    font-size: 0.74rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    padding: 0.4rem 0.5rem;
+    border-radius: 8px;
+    background: rgba(30, 41, 59, 0.6);
+    border: 1px solid rgba(255,255,255,0.08);
+    color: rgba(255,255,255,0.7);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.3rem;
+    transition: all 0.12s;
+}
+.char-ref-tab:hover { background: rgba(51, 65, 85, 0.8); color: rgba(255,255,255,0.9); }
+.char-ref-tab--active {
+    background: rgba(59, 130, 246, 0.85);
+    border-color: rgba(96, 165, 250, 0.5);
+    color: #fff;
+}
+.char-ref-content {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+}
+/* Showcase detail fields — dark, panel-matching inputs */
+.sc-field { display: flex; flex-direction: column; gap: 3px; font-size: 0.78rem; color: rgba(255,255,255,0.75); }
+.sc-field > span { font-weight: 600; letter-spacing: 0.02em; }
+.sc-input {
+    width: 100%;
+    box-sizing: border-box;
+    background: rgba(0,0,0,0.28);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 7px;
+    color: rgba(255,255,255,0.92);
+    font-size: 0.78rem;
+    font-family: inherit;
+    padding: 0.4rem 0.5rem;
+    transition: border-color 0.12s, background 0.12s;
+}
+.sc-input::placeholder { color: rgba(255,255,255,0.35); }
+.sc-input:focus {
+    outline: none;
+    border-color: rgba(96,165,250,0.7);
+    background: rgba(0,0,0,0.4);
+}
+textarea.sc-input { resize: vertical; line-height: 1.4; }
+
+/* Pulsing "generating" affordance */
+@keyframes scPulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(96,165,250,0.55); opacity: 1; }
+    50%      { box-shadow: 0 0 0 7px rgba(96,165,250,0); opacity: 0.82; }
+}
+.btn-pulse { animation: scPulse 1.1s ease-in-out infinite; }
+
+/* Showcase details pull-up drawer — keeps the result visible without scrolling */
+.sc-details-drawer {
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    display: flex;
+    flex-direction: column;
+    background: rgba(12,19,34,0.98);
+    border-top: 1px solid rgba(255,255,255,0.1);
+    border-radius: 12px 12px 0 0;
+    box-shadow: 0 -8px 20px rgba(0,0,0,0.45);
+    transform: translateY(calc(100% - 36px));   /* collapsed: only the handle */
+    transition: transform 0.22s ease;
+    max-height: 84%;
+    z-index: 5;
+}
+.sc-details-drawer.sc-open { transform: translateY(0); }
+.sc-details-handle {
+    height: 36px;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    cursor: pointer;
+    font-size: 0.74rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: rgba(255,255,255,0.8);
+    background: transparent;
+    border: none;
+    width: 100%;
+}
+.sc-details-handle:hover { color: #fff; }
+.sc-caret { display: inline-block; font-size: 0.7rem; transition: transform 0.22s ease; }
+.sc-details-drawer.sc-open .sc-caret { transform: rotate(180deg); }
+.sc-details-body {
+    overflow-y: auto;
+    padding: 0 0.6rem 0.6rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
 }
 /* The preview image fills the entire panel */
 .apose-preview {
@@ -1299,9 +1470,11 @@ body {
     overflow: hidden;
 }
 .apose-preview img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
     display: block;
 }
 .apose-empty {
@@ -1412,7 +1585,7 @@ body {
     text-align: center;
 }
 @media (max-width: 900px) {
-    .apose-panel--visible {
+    .char-ref-panel--visible {
         flex: 0 0 160px;
     }
 }
@@ -1510,6 +1683,23 @@ body {
 .refsheet-view-thumb span {
     font-size: 0.7rem;
     color: var(--muted);
+}
+.refsheet-view-redo {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    font-size: 0.68rem;
+    color: var(--text);
+    background: var(--surf2);
+    border: 1px solid var(--border);
+    border-radius: 0.3rem;
+    padding: 0.12rem 0.4rem;
+    cursor: pointer;
+    transition: border-color 0.12s ease, background 0.12s ease;
+}
+.refsheet-view-redo:hover {
+    border-color: var(--green);
+    background: var(--surf);
 }
 
 /* Saved reference sheet — single-view lightbox */
@@ -3862,22 +4052,23 @@ body {
 /* Responsive */
 
 @media (max-width: 960px) {
-    .main-shell {
+    /* Stack the three panels into a single scrolling column. Widths go full,
+       heights are content-driven (no fixed px), and the page scrolls instead of
+       each panel nesting its own scrollbar. */
+    .main {
         flex-direction: column;
-    }
-    .control-panel {
-        width: 100%;
-        min-height: 260px;
-    }
-    .generation-panel {
-        min-height: 260px;
-    }
-    .workspace {
+        overflow-y: auto;
         padding: 0.3rem;
     }
-    .apose-panel--visible {
+    .control-panel,
+    .generation-panel,
+    .char-ref-panel,
+    .char-ref-panel--visible {
+        width: 100%;
         flex: 0 0 auto;
-        height: 200px;
+        min-width: 0;
+        min-height: 0;
+        overflow-y: visible;
     }
 }
 
@@ -5789,4 +5980,158 @@ body {
 }
 .scene-import-actions {
     display: flex; gap: 8px;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   LIGHT-MODE LEGACY TEXT FIX
+   Many legacy components were authored dark-only and hardcode light
+   text (rgba(255,255,255,…), #e2e8f0). On light/translucent themed
+   surfaces that text is invisible. These overrides re-point the
+   themed components to design tokens *in light mode only*, so dark
+   mode is completely untouched. Intentionally-dark areas (shot
+   viewer, slide-up drawer, opaque entity cards, badges) are left out.
+   ══════════════════════════════════════════════════════════════ */
+
+/* Control-panel forms & fields */
+[data-theme="light"] .field { color: var(--text); }
+[data-theme="light"] .entity-form-row-inline select { background: var(--surf); border-color: var(--border); color: var(--text); }
+[data-theme="light"] .lora-remove-btn { background: rgba(190,60,40,.12); color: var(--red); }
+
+/* Storyboard form labels / empty states */
+[data-theme="light"] .form-section-label { color: var(--muted); border-bottom-color: var(--border); }
+[data-theme="light"] .sb-empty { color: var(--muted); }
+
+/* Entity / variant pickers */
+[data-theme="light"] .pick-search { background: var(--surf2); border-color: var(--border); color: var(--text); }
+[data-theme="light"] .pick-search::placeholder { color: var(--muted); }
+[data-theme="light"] .pick-label { color: var(--muted); }
+[data-theme="light"] .pick-card--active .pick-label { color: var(--yellow); }
+[data-theme="light"] .pick-thumb--empty { color: var(--muted); }
+[data-theme="light"] .pick-strip--empty { color: var(--muted); }
+[data-theme="light"] .pick-show-more { color: var(--muted); }
+[data-theme="light"] .pick-show-more:hover { color: var(--text); }
+[data-theme="light"] .entity-pick-card--new .pick-thumb { color: var(--muted); }
+[data-theme="light"] .pick-variant-chip { background: var(--surf2); border-color: var(--border); color: var(--muted); }
+[data-theme="light"] .pick-variant-chip:hover { background: var(--surf3); color: var(--text); }
+[data-theme="light"] .pick-children-label { color: var(--muted); }
+[data-theme="light"] .pick-children-hint { color: var(--muted); }
+[data-theme="light"] .pick-card--child { background: var(--surf); }
+[data-theme="light"] .pick-card--child.pick-card--active .pick-label { color: var(--blue); }
+
+/* Variant editor */
+[data-theme="light"] .variant-hint { color: var(--muted); }
+[data-theme="light"] .variant-row input { background: var(--surf); border-color: var(--border); color: var(--text); }
+[data-theme="light"] .variant-empty { color: var(--muted); }
+
+/* Settings panel (node-based) */
+[data-theme="light"] .settings-nav-item { background: var(--surf2); color: var(--muted); }
+[data-theme="light"] .settings-nav-item:hover { background: var(--surf3); color: var(--text); }
+[data-theme="light"] .settings-node { background: var(--surf2); border-color: var(--border); }
+[data-theme="light"] .settings-node:hover { border-color: var(--surf3); }
+[data-theme="light"] .settings-node-header { border-bottom-color: var(--border); }
+[data-theme="light"] .settings-node-title { color: var(--text); }
+[data-theme="light"] .settings-node-chevron { color: var(--muted); }
+[data-theme="light"] .settings-node-port { color: var(--muted); }
+[data-theme="light"] .settings-connector-arrow { color: var(--muted); }
+[data-theme="light"] .settings-row label { color: var(--muted); }
+[data-theme="light"] .settings-row input,
+[data-theme="light"] .settings-row textarea { background: var(--surf); border-color: var(--border); color: var(--text); }
+[data-theme="light"] .settings-hint { color: var(--muted); }
+
+/* Gallery filter chips */
+[data-theme="light"] .gallery-filter-btn { background: var(--surf2); border-color: var(--border); color: var(--muted); }
+[data-theme="light"] .gallery-filter-btn:hover { background: var(--surf3); color: var(--text); }
+
+/* Per-arch readiness badges (entity editor) */
+.arch-badge-row .arch-badges { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.2rem; }
+.arch-badge {
+    font-size: 0.68rem; line-height: 1; padding: 0.22rem 0.45rem;
+    border-radius: 999px; border: 1px solid var(--border); white-space: nowrap;
+}
+.arch-badge.on  { color: var(--green-hex); border-color: var(--green); }
+.arch-badge.off { color: var(--muted); opacity: 0.7; }
+
+/* Arch-incompatible pick cards (storyboard, style-drives gating) */
+.pick-card--incompatible {
+    opacity: 0.34;
+    filter: grayscale(0.85);
+    cursor: not-allowed;
+    pointer-events: none;       /* inert: not selectable */
+}
+.pick-card--incompatible .pick-label { text-decoration: line-through; }
+
+/* Per-arch profile editor (entity form) */
+.entity-hint { font-size: 0.66rem; color: var(--muted); font-weight: 400; }
+.profile-tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-bottom: 0.4rem; align-items: center; }
+.profile-tab {
+    font-size: 0.72rem; padding: 0.2rem 0.55rem; cursor: pointer;
+    border: 1px solid var(--border); border-radius: 0.5rem 0.5rem 0 0;
+    background: var(--surf2); color: var(--muted);
+}
+.profile-tab.active { background: var(--surf); color: var(--text); border-bottom-color: var(--surf); font-weight: 600; }
+.profile-add-arch {
+    font-size: 0.7rem; padding: 0.15rem 0.3rem; margin-left: 0.2rem;
+    border: 1px dashed var(--border); border-radius: 0.4rem; background: transparent; color: var(--muted);
+}
+.profile-panel { display: none; padding: 0.45rem; border: 1px solid var(--border); border-radius: 0 0.5rem 0.5rem 0.5rem; }
+.profile-panel.active { display: block; }
+.profile-panel textarea, .prof-negative { width: 100%; margin-bottom: 0.35rem; }
+/* Profile lora row inherits the fluid .lora-row flex-wrap; the sub-group is
+   simply the wrapped second line (strength + trigger + remove). */
+.prof-lora-row { margin-bottom: 0.45rem; }
+.prof-lora-sub { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; flex: 1 1 100%; }
+.profile-panel-actions { display: flex; gap: 0.4rem; margin-top: 0.3rem; }
+
+/* Grouped entity-form sections */
+.form-group {
+    border: 0.5px solid var(--border);
+    border-radius: 0.6rem;
+    padding: 0.6rem 0.7rem;
+    margin-bottom: 0.7rem;
+    background: var(--surf2);
+}
+.form-group--accent { border-color: var(--border); }
+.form-group-label {
+    font-size: 0.72rem; color: var(--muted); margin-bottom: 0.45rem;
+    display: flex; align-items: center; gap: 0.3rem;
+}
+.form-group .entity-form-row:last-child { margin-bottom: 0; }
+/* Collapsible group (Video) */
+.form-collapsible-header {
+    width: 100%; background: transparent; border: none; cursor: pointer;
+    justify-content: space-between; color: var(--muted); padding: 0; font: inherit;
+    font-size: 0.72rem;
+}
+.form-collapse-chev { transition: transform 0.15s ease; }
+.form-collapsible[data-collapsed="false"] .form-collapse-chev { transform: rotate(90deg); }
+.form-collapsible[data-collapsed="true"] .form-collapsible-body { display: none; }
+.form-collapsible-body { margin-top: 0.5rem; }
+
+/* Sheet cell drag-and-drop / active-target highlight */
+.char-ref-cell.cell-drop-hover,
+.char-ref-cell.cell-target-active {
+    outline: 2px solid var(--blue, #3a6ab3);
+    outline-offset: -2px;
+    box-shadow: 0 0 0 3px rgba(58, 106, 179, 0.4), 0 0 16px 3px rgba(58, 106, 179, 0.6);
+}
+.thumb[draggable="true"] { cursor: grab; }
+.thumb[draggable="true"]:active { cursor: grabbing; }
+
+/* LLM-busy indicator — pulse any control while an Ollama/LLM call is running */
+@keyframes llm-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+.llm-busy { animation: llm-pulse 0.9s ease-in-out infinite; cursor: progress; }
+
+/* On-image cell buttons (redo / set image) — chip style so they're visible */
+.char-ref-cell .cell-redo,
+.char-ref-cell .cell-setimg {
+    background: rgba(0, 0, 0, 0.6) !important;
+    color: #fff !important;
+    border: 1px solid rgba(255, 255, 255, 0.4) !important;
+    border-radius: 6px !important;
+    opacity: 0.92;
+}
+.char-ref-cell .cell-redo:hover,
+.char-ref-cell .cell-setimg:hover {
+    background: rgba(0, 0, 0, 0.85) !important;
+    opacity: 1;
 }

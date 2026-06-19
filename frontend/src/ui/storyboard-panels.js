@@ -99,6 +99,11 @@ SB.renderStoryboardEditor = function () {
                         '<option value="sprite">Sprite</option>' +
                         '<option value="bg">BG only</option>' +
                     '</select>' +
+                    '<select name="orientation" title="Output orientation">' +
+                        '<option value="portrait">Portrait</option>' +
+                        '<option value="landscape">Landscape</option>' +
+                        '<option value="square">Square</option>' +
+                    '</select>' +
                     '<select name="renpyTransition">' +
                         '<option value="">No transition</option>' +
                         '<option value="dissolve">dissolve</option>' +
@@ -125,34 +130,57 @@ SB.renderStoryboardEditor = function () {
 
     function _entityTypeForName(n) { return { styleId: "styles", characterId: "characters", locationId: "locations", actionId: "actions" }[n] || ""; }
 
+    // Arch of the currently selected Style (the authority for entity gating), or
+    // null if no style is selected.
+    function _currentStyleArch() {
+        var h = document.querySelector('input[name="styleId"]');
+        if (!h || !h.value) return null;
+        var st = SB.loadEntities("styles").find(function (e) { return e.id === h.value; });
+        return st ? SB.styleArch(st) : null;
+    }
+
     function _buildPickCardHtml(e, name, entityType, isChild) {
         var latestAsset = SB.assets.query({ entityId: e.id, type: "image" })[0];
         var latest = latestAsset ? latestAsset.url : null;
         var thumb = latest
             ? '<div class="pick-thumb"><img src="' + esc(SB.resolveThumbUrl(latest)) + '" alt="" loading="lazy" /></div>'
             : '<div class="pick-thumb pick-thumb--empty">' + esc(e.tag.slice(0, 2).toUpperCase()) + '</div>';
-        var hasVariants = e.variants && e.variants.length > 0;
-        var variantDot = hasVariants ? '<span class="pick-variant-dot" title="' + e.variants.length + ' variant(s)"></span>' : '';
         var childCount = (e.childTags && e.childTags.length) || 0;
         var childBadge = (!isChild && childCount) ? '<span class="pick-child-badge">' + childCount + '</span>' : '';
-        return '<button type="button" class="pick-card' + (isChild ? ' pick-card--child' : '') + '" data-pick-name="' + name + '" data-pick-id="' + e.id + '" data-pick-type="' + entityType + '" title="' + esc(e.name) + '">' +
-            thumb + variantDot + childBadge +
+
+        // Style-drives gating: a non-style entity is incompatible when it has no
+        // render profile for the selected style's arch.
+        var incompatible = false;
+        var titleText = e.name;
+        if (entityType !== "styles") {
+            var arch = _currentStyleArch();
+            if (arch && !SB.entityReadyForArch(e, arch)) {
+                incompatible = true;
+                titleText = e.name + " — no " + ((SB.ARCH_LABELS && SB.ARCH_LABELS[arch]) || arch) + " profile";
+            }
+        }
+
+        return '<button type="button" class="pick-card' + (isChild ? ' pick-card--child' : '') +
+                (incompatible ? ' pick-card--incompatible' : '') + '" data-pick-name="' + name +
+                '" data-pick-id="' + e.id + '" data-pick-type="' + entityType +
+                '" aria-disabled="' + (incompatible ? 'true' : 'false') + '" title="' + esc(titleText) + '">' +
+            thumb + childBadge +
             '<div class="pick-label">' + esc(e.tag) + '</div>' +
         '</button>';
     }
 
     function _handlePickCard(card) {
+        // Incompatible cards (no profile for the selected style's arch) are inert.
+        if (card.classList.contains("pick-card--incompatible")) return;
         var name = card.dataset.pickName;
         var id = card.dataset.pickId;
         var entityType = card.dataset.pickType || _entityTypeForName(name);
         var hidden = document.querySelector('input[name="' + name + '"]');
-        var variantHidden = document.querySelector('input[name="' + name + 'Variant"]');
         var ancestorHidden = document.querySelector('input[name="' + name + 'Ancestors"]');
         var entityList = SB.loadEntities(entityType);
         var entity = entityList.find(function (e) { return e.id === id; });
 
         if (hidden) hidden.value = id;
-        if (variantHidden) variantHidden.value = "";
 
         var immediateStrip = card.closest(".pick-strip");
         if (immediateStrip) immediateStrip.querySelectorAll(".pick-card").forEach(function (c) { c.classList.remove("pick-card--active"); });
@@ -223,25 +251,14 @@ SB.renderStoryboardEditor = function () {
             }
         }
 
-        var varStrip = document.querySelector('[data-variants-for="' + name + '"]');
-        if (varStrip) {
-            if (entity && entity.variants && entity.variants.length) {
-                varStrip.style.display = "";
-                varStrip.innerHTML = '<button type="button" class="pick-variant-chip pick-variant-chip--active" data-variant-tag="">base</button>' +
-                    entity.variants.map(function (vr) {
-                        return '<button type="button" class="pick-variant-chip" data-variant-tag="' + esc(vr.tag) + '">' + esc(vr.tag) + '</button>';
-                    }).join('');
-                varStrip.querySelectorAll(".pick-variant-chip").forEach(function (chip) {
-                    chip.addEventListener("click", function () {
-                        varStrip.querySelectorAll(".pick-variant-chip").forEach(function (c) { c.classList.remove("pick-variant-chip--active"); });
-                        chip.classList.add("pick-variant-chip--active");
-                        if (variantHidden) variantHidden.value = chip.dataset.variantTag;
-                    });
-                });
-            } else {
-                varStrip.style.display = "none";
-                varStrip.innerHTML = "";
-            }
+        // Style is the authority: when it changes, re-render the entity pickers so
+        // their cards re-gate against the new arch (and any now-incompatible
+        // selection moves to a compatible card).
+        if (name === "styleId") {
+            ["characterId", "locationId", "actionId"].forEach(function (n) {
+                var hh = document.querySelector('input[name="' + n + '"]');
+                _renderPickerFor(n, _entityTypeForName(n), hh ? hh.value : null);
+            });
         }
     }
 
@@ -277,7 +294,6 @@ SB.renderStoryboardEditor = function () {
                         : 'Set a scene label to import ' + type) +
                 '</div>' +
                 '<input type="hidden" name="' + name + '" value="" />' +
-                '<input type="hidden" name="' + name + 'Variant" value="" />' +
                 '<input type="hidden" name="' + name + 'Ancestors" value="" />';
             return;
         }
@@ -304,9 +320,7 @@ SB.renderStoryboardEditor = function () {
                 (needsMore ? '<button type="button" class="pick-show-more pick-show-more--visible" data-expand-for="' + name + '">Show all (' + sorted.length + ')</button>' : '') +
             '</div>' +
             '<div class="pick-children-container" data-children-for="' + name + '" style="display:none;"></div>' +
-            '<div class="pick-variant-strip" data-variants-for="' + name + '" style="display:none;"></div>' +
             '<input type="hidden" name="' + name + '" value="' + sorted[0].id + '" />' +
-            '<input type="hidden" name="' + name + 'Variant" value="" />' +
             '<input type="hidden" name="' + name + 'Ancestors" value="" />';
 
         // Wire card clicks
@@ -357,12 +371,16 @@ SB.renderStoryboardEditor = function () {
             });
         });
 
-        // Auto-select: prefer previous selection, fall back to first
-        var target = prevSelectedId ? container.querySelector('.pick-card[data-pick-id="' + prevSelectedId + '"]') : null;
-        if (!target) target = container.querySelector(".pick-card");
+        // Auto-select: prefer previous selection, fall back to first — but never
+        // an arch-incompatible card. If nothing compatible exists, clear selection.
+        var target = prevSelectedId ? container.querySelector('.pick-card[data-pick-id="' + prevSelectedId + '"]:not(.pick-card--incompatible)') : null;
+        if (!target) target = container.querySelector('.pick-card:not(.pick-card--incompatible)');
         if (target) {
             target.classList.add("pick-card--active");
             _handlePickCard(target);
+        } else {
+            var clearHidden = container.querySelector('input[name="' + name + '"]');
+            if (clearHidden) clearHidden.value = "";
         }
     }
 
@@ -492,18 +510,15 @@ SB.renderStoryboardPreview = function () {
             var location = lookup(locations, shot.locationId);
             var action = lookup(actions, shot.actionId);
 
-            // Build tag chips with variant suffixes
-            function chipTag(entity, variantKey) {
-                if (!entity) return '';
-                var base = entity.tag;
-                var variant = shot[variantKey];
-                return base + (variant ? '/' + variant : '');
+            // Build tag chips
+            function chipTag(entity) {
+                return entity ? entity.tag : '';
             }
             var tagChips =
-                (style     ? '<span class="chip chip--sty">' + esc(chipTag(style, 'styleVariant')) + '</span>' : '') +
-                (character ? '<span class="chip chip--chr">' + esc(chipTag(character, 'characterVariant')) + '</span>' : '') +
-                (action    ? '<span class="chip chip--pos">' + esc(chipTag(action, 'actionVariant')) + '</span>' : '') +
-                (location  ? '<span class="chip chip--loc">' + esc(chipTag(location, 'locationVariant')) + '</span>' : '');
+                (style     ? '<span class="chip chip--sty">' + esc(chipTag(style)) + '</span>' : '') +
+                (character ? '<span class="chip chip--chr">' + esc(chipTag(character)) + '</span>' : '') +
+                (action    ? '<span class="chip chip--pos">' + esc(chipTag(action)) + '</span>' : '') +
+                (location  ? '<span class="chip chip--loc">' + esc(chipTag(location)) + '</span>' : '');
 
             // Render mode badge
             var modeBadge = '';

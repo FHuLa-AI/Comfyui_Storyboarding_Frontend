@@ -323,7 +323,7 @@ SB._showImageDetail = function (item, galleryItems, currentIdx) {
             wrap.appendChild(img);
             var badge = document.createElement("span");
             badge.className = "detail-bundle-badge";
-            badge.textContent = ed.type === "camera" ? "cam" : ed.type === "inpaint" ? "paint" : "edit";
+            badge.textContent = ed.type === "camera" ? "cam" : ed.type === "inpaint" ? "paint" : ed.type === "apose" ? "pose" : "edit";
             wrap.appendChild(badge);
             wrap.addEventListener("click", function () {
                 SB._showMediaLightbox({
@@ -506,6 +506,7 @@ SB._refineImage = async function (item, galleryItems, currentIdx, overlay, targe
             targetStep: effectiveTarget,
             params: item.params,
             steps: item.steps,
+            entityId: genEntityId, entityType: genType,   // resume-save target on refresh
             step2PromptId: item._step2PromptId || null,
             onProgress: function (stepLabel, pct) {
                 try {

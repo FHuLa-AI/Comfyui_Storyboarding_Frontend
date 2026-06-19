@@ -410,7 +410,6 @@ SB._showImportReview = function (type, parsed) {
                     checkpoint: "",
                     imageLoras: [],
                     wanLoras: [],
-                    variants: [],
                     childTags: item.childTags,
                     createdAt: Date.now(),
                 };

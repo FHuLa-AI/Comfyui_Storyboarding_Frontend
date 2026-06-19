@@ -42,8 +42,8 @@
     <!-- ── Main content area ── -->
     <main class="main" id="mainContent">
         <section class="control-panel" id="controlPanel"></section>
-        <section class="apose-panel" id="aposePanel"></section>
         <section class="generation-panel" id="generationPanel"></section>
+        <section class="char-ref-panel" id="charRefPanel"></section>
     </main>
 
     <!-- ── Bottom dock navigation ── -->
@@ -59,36 +59,39 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 
 <!-- Modular JS: load order matters (storage/config/state first, then UI, then main) -->
-<script src="src/storage.js"></script>
+<script src="src/storage.js?v=2"></script>
 <script src="src/config.js"></script>
-<script src="src/state.js?v=3"></script>
+<script src="src/state.js?v=5"></script>
 <script src="src/seed-data.js"></script>
+<script src="src/showcase-data.js?v=2"></script>
 <script src="src/ui/dom.js"></script>
 <script src="src/ui/mappings.js"></script>
 <script src="src/api.js"></script>
 <script src="src/comfy-ws.js?v=3"></script>
-<script src="src/jobs.js?v=4"></script>
-<script src="src/assets.js?v=3"></script>
-<script src="src/ui/settings.js"></script>
-<script src="src/ui/icons.js"></script>
+<script src="src/jobs.js?v=7"></script>
+<script src="src/assets.js?v=4"></script>
+<script src="src/ui/settings.js?v=3"></script>
+<script src="src/ui/icons.js?v=2"></script>
 <script src="src/ui/forms.js"></script>
 <script src="src/ui/gallery.js?v=2"></script>
 <script src="src/ui/gen-helpers.js?v=2"></script>
-<script src="src/ui/image-detail.js?v=2"></script>
-<script src="src/ui/quick-gen.js?v=7"></script>
+<script src="src/ui/image-detail.js?v=3"></script>
+<script src="src/ui/quick-gen.js?v=10"></script>
 <script src="src/ui/camera-control-3d.js"></script>
 <script src="src/ui/panels.js?v=3"></script>
-<script src="src/ui/entity-panels.js?v=8"></script>
+<script src="src/ui/entity-panels.js?v=12"></script>
 <script src="src/ui/storyboard-panels.js?v=3"></script>
 <script src="src/ui/shot-generate.js?v=9"></script>
 <script src="src/ui/shot-detail.js?v=2"></script>
-<script src="src/ui/shot-video.js?v=7"></script>
-<script src="src/ui/shot-wan-svi.js?v=9"></script>
+<script src="src/ui/shot-video.js?v=10"></script>
+<script src="src/ui/shot-wan-svi.js?v=10"></script>
 <script src="src/ui/shot-edit.js?v=6"></script>
 <script src="src/ui/shot-quick-convert.js?v=7"></script>
-<script src="src/ui/entity-tools.js?v=9"></script>
+<script src="src/ui/entity-tools.js?v=13"></script>
+<script src="src/ui/character-views.js?v=3"></script>
+<script src="src/ui/showcase.js?v=18"></script>
 <script src="src/ui/training-tools.js?v=4"></script>
 <script src="src/ui/wildcard-io.js"></script>
-<script src="src/main.js?v=4"></script>
+<script src="src/main.js?v=7"></script>
 </body>
 </html>

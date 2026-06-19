@@ -25,6 +25,7 @@ SB.generateShotImage = async function (shotIdx, thumbEl) {
         type: "styles",
         entity: selStyle,
         renderMode: renderMode,
+        orientation: shot.orientation || "portrait",
         expression: shot.expression || null,
         selections: {
             styles: shot.styleId,
@@ -214,6 +215,7 @@ SB._refineShotImage = async function (shotIdx, targetStep, overlay) {
             targetStep: targetStep,
             params: shot.params,
             steps: legacySteps,
+            shotIdx: shotIdx,   // so a refresh mid-refine resume-saves to the right step
             step2PromptId: shot._step2PromptId || null,
             onProgress: function (stepLabel, pct) {
                 try {

@@ -581,3 +581,212 @@ SB.buildWildcardPreviewSnippet = function (entity, type) {
 
     return lines.map(esc).join("\n");
 };
+
+// ---- Arch-aware resolution ----
+//
+// Image LoRAs and prompt dialect are base-model-architecture specific (see
+// state.js render-profile docs). At generation the active style picks the arch;
+// these resolvers turn each entity into the effective prompt + image-LoRA view
+// for THAT arch, so the existing mapping builders can run on the resolved lists
+// unchanged. Two rules, by "hardness":
+//   - image LoRAs: HARD — only the matching-arch profile's LoRAs are ever used;
+//     mismatched-arch LoRAs are excluded (they can't even load).
+//   - prompt (desc1/desc2): SOFT — fall back profile -> canonical -> default
+//     profile -> legacy flat fields, recording how it resolved so the UI can
+//     warn. WAN LoRAs are a separate (video) axis and are NOT touched here.
+
+/**
+ * Resolve a single entity's effective prompt + image LoRAs for `arch`.
+ * Returns { arch, profile, ready, promptSource, desc1, desc2, imageLoras,
+ *           negativeAdd, lorasDropped }.
+ *   ready        = a profile for `arch` exists.
+ *   promptSource = "profile" | "canonical" | "default" | "legacy".
+ *   lorasDropped = count of LoRAs excluded because no arch profile matched.
+ */
+SB.resolveEntityForArch = function (entity, arch) {
+    entity = entity || {};
+    var profiles = Array.isArray(entity.profiles) ? entity.profiles : [];
+
+    // Match the arch; prefer a profile flagged default, else the first match.
+    var match = null;
+    for (var i = 0; i < profiles.length; i++) {
+        var p = profiles[i];
+        if (p && p.arch === arch) {
+            if (p.default) { match = p; break; }
+            if (!match) match = p;
+        }
+    }
+
+    var result = { arch: arch, profile: match, ready: !!match, promptSource: null, lorasDropped: 0 };
+
+    if (match) {
+        result.desc1 = match.desc1 || "";
+        result.desc2 = match.desc2 || "";
+        result.imageLoras = Array.isArray(match.imageLoras) ? match.imageLoras : [];
+        result.negativeAdd = match.negativeAdd || "";
+        result.promptSource = "profile";
+        return result;
+    }
+
+    // No matching-arch profile: image LoRAs are hard-excluded.
+    result.imageLoras = [];
+    result.negativeAdd = "";
+    profiles.forEach(function (pr) {
+        if (pr && Array.isArray(pr.imageLoras)) result.lorasDropped += pr.imageLoras.length;
+    });
+
+    // Prompt: soft fallback.
+    var canonical = (entity.canonical || "").trim();
+    if (canonical) {
+        result.desc1 = canonical;
+        result.desc2 = "";
+        result.promptSource = "canonical";
+        return result;
+    }
+    var def = null;
+    for (var j = 0; j < profiles.length; j++) {
+        if (profiles[j] && profiles[j].default) { def = profiles[j]; break; }
+    }
+    if (!def && profiles.length) def = profiles[0];
+    if (def) {
+        result.desc1 = def.desc1 || "";
+        result.desc2 = def.desc2 || "";
+        result.promptSource = "default";
+        return result;
+    }
+
+    // Truly nothing (un-migrated entity) — fall back to legacy flat fields.
+    result.desc1 = entity.desc1 || "";
+    result.desc2 = entity.desc2 || "";
+    result.promptSource = "legacy";
+    return result;
+};
+
+/**
+ * Resolve every entity in a libs bundle for `arch`. Returns
+ * { libs, arch, warnings } where libs has the same {styles,characters,
+ * locations,actions} shape but each entity is a shallow clone whose
+ * desc1/desc2/imageLoras are the arch-resolved values (tag, childTags, id, …
+ * preserved). warnings lists entities with no matching-arch profile.
+ */
+SB.resolveLibsForArch = function (libs, arch) {
+    libs = libs || {};
+    var types = ["styles", "characters", "locations", "actions"];
+    var out = {};
+    var warnings = [];
+    types.forEach(function (type) {
+        out[type] = (libs[type] || []).map(function (ent) {
+            var r = SB.resolveEntityForArch(ent, arch);
+            if (!r.ready) {
+                warnings.push({
+                    type: type,
+                    id: ent.id || null,
+                    name: ent.name || (ent.tag || "").trim(),
+                    tag: (ent.tag || "").trim(),
+                    arch: arch,
+                    promptSource: r.promptSource,
+                    lorasDropped: r.lorasDropped,
+                });
+            }
+            return Object.assign({}, ent, {
+                desc1: r.desc1,
+                desc2: r.desc2,
+                imageLoras: r.imageLoras,
+            });
+        });
+    });
+    return { libs: out, arch: arch, warnings: warnings };
+};
+
+/**
+ * Human-readable summary of arch-readiness warnings (from resolveLibsForArch),
+ * for display before/at generation. Pure; returns "" when there are none.
+ */
+SB.formatArchWarnings = function (warnings, arch) {
+    if (!warnings || !warnings.length) return "";
+    var archLabel = (SB.ARCH_LABELS && SB.ARCH_LABELS[arch]) || arch;
+    var lines = warnings.map(function (w) {
+        var bits = [];
+        if (w.lorasDropped) bits.push(w.lorasDropped + " LoRA" + (w.lorasDropped > 1 ? "s" : "") + " skipped");
+        bits.push("prompt via " + (w.promptSource || "fallback"));
+        return "• " + (w.name || w.tag || "(unnamed)") + " [" + w.type + "]: " + bits.join(", ");
+    });
+    return lines.length + " entit" + (lines.length > 1 ? "ies have" : "y has") +
+        " no " + archLabel + " profile:\n" + lines.join("\n");
+};
+
+// ---- Style / entity compatibility (selection-time gating + quick-gen) ----
+
+/** The base-model arch a style renders in. */
+SB.styleArch = function (style) {
+    return (style && style.modelArch) || SB.DEFAULT_ARCH;
+};
+
+/** True if an entity has a render profile for the style's arch. */
+SB.entityCompatibleWithStyle = function (entity, style) {
+    return SB.entityReadyForArch(entity, SB.styleArch(style));
+};
+
+/** Filter an entity list to those with a profile for `arch`. */
+SB.filterEntitiesForArch = function (list, arch) {
+    return (list || []).filter(function (e) { return SB.entityReadyForArch(e, arch); });
+};
+
+/**
+ * Resolve the checkpoint/UNET to send for a generation. Order: the style's own
+ * checkpoint → the arch's per-arch settings checkpoint → (illustrious only) the
+ * legacy global imgCheckpoint → null (let the per-arch workflow's built-in
+ * loader default stand; sending an SDXL name would break e.g. the Z-Image
+ * UNETLoader). `settings` is the loaded settings object.
+ */
+SB.resolveCheckpoint = function (style, arch, settings) {
+    var styleCk = (style && style.checkpoint || "").trim();
+    if (styleCk) return styleCk;
+    var archCk = (SB.archSetting(settings, arch, "checkpoint") || "").toString().trim();
+    if (archCk) return archCk;
+    if (arch === SB.DEFAULT_ARCH && settings && settings.imgCheckpoint) return settings.imgCheckpoint;
+    return null;
+};
+
+/**
+ * Compute the output dimensions for an orientation, preserving the base's pixel
+ * budget (≈megapixels) rather than just swapping width/height. Sides are rounded
+ * to the /64 bucket grid (a superset of the /16 that Flux/Lumina2/Z-Image need):
+ *   - portrait/landscape use the base's own aspect ratio when it's non-square, so
+ *     the dimensions you typed are reproduced exactly (when /64-clean); a square
+ *     base falls back to a 3:2 ratio so orientation still has an effect.
+ *   - square always derives a true 1:1 at the same area (not the long side²).
+ */
+SB.applyOrientation = function (width, height, orientation) {
+    var w = Number(width) || 0, h = Number(height) || 0;
+    var target = w * h;
+    if (!target) return { width: w, height: h };
+
+    function snap(x) { return Math.max(64, Math.round(x / 64) * 64); }
+
+    if (orientation === "square") {
+        var s = snap(Math.sqrt(target));
+        return { width: s, height: s };
+    }
+
+    var lo = Math.min(w, h), hi = Math.max(w, h);
+    var longOverShort = (lo > 0 && hi !== lo) ? (hi / lo) : (3 / 2);  // square base → 3:2
+    var shortSide = Math.sqrt(target / longOverShort);
+    var shortPx = snap(shortSide);
+    var longPx = snap(shortSide * longOverShort);
+
+    if (orientation === "landscape") return { width: longPx, height: shortPx };
+    return { width: shortPx, height: longPx };  // portrait (default)
+};
+
+/**
+ * Candidate archs for a quick-gen, for the caller to pick from at random.
+ * Quick-gen is entity-led and ignores ALL active selections: a non-style target
+ * offers every arch it has a profile for (pick one at random); a style target
+ * offers only its own arch.
+ */
+SB.quickGenArchCandidates = function (targetEntity, targetType) {
+    if (targetType === "styles") return [SB.styleArch(targetEntity)];
+    var archs = SB.entityProfileArchs(targetEntity);
+    return archs.length ? archs : [SB.DEFAULT_ARCH];
+};

@@ -3,6 +3,257 @@
  */
 window.SB = window.SB || {};
 
+// ---- Per-arch render-profile editor (tabbed; non-style entities) ----
+
+/** Archs (from ARCH_LABELS) not already covered by an existing profile. */
+SB._profileArchOptions = function (existingArchs) {
+    return Object.keys(SB.ARCH_LABELS).filter(function (a) { return existingArchs.indexOf(a) < 0; });
+};
+
+/** One image-LoRA row (path / strength / trigger) for a profile panel. */
+SB._profileLoraRowHtml = function (l) {
+    var esc = SB.escapeHtml;
+    l = l || {};
+    return '<div class="lora-row prof-lora-row" data-lora-row="prof">' +
+        '<input type="text" data-role="lora-path" placeholder="LoRA path or name" value="' + esc(l.path || "") + '">' +
+        '<div class="prof-lora-sub">' +
+            '<input type="number" step="0.05" min="0" max="2" data-role="lora-strength" placeholder="Strength" value="' + ((l.strength != null && l.strength !== "") ? esc(String(l.strength)) : "") + '">' +
+            '<input type="text" data-role="lora-trigger" placeholder="Trigger word" value="' + esc(l.trigger || "") + '">' +
+            '<button type="button" class="lora-remove-btn" data-action="remove-prof-lora">&times;</button>' +
+        '</div>' +
+    '</div>';
+};
+
+/** One profile panel (desc1/desc2/loras/negative + actions). */
+SB._profilePanelHtml = function (p, idx, active) {
+    var esc = SB.escapeHtml;
+    var loras = (Array.isArray(p.imageLoras) && p.imageLoras.length) ? p.imageLoras : [{ path: "", strength: "", trigger: "" }];
+    var loraRows = loras.map(SB._profileLoraRowHtml).join("");
+    return '<div class="profile-panel' + (active ? ' active' : '') + '" data-prof-panel="' + idx +
+            '" data-arch="' + esc(p.arch) + '" data-default="' + (p.default ? 'true' : 'false') + '">' +
+        '<textarea data-role="prof-desc1" rows="3" placeholder="Image prompt (' + esc(p.label || p.arch) + ' dialect)...">' + esc(p.desc1 || "") + '</textarea>' +
+        '<button type="button" class="btn btn-ghost btn-xs" data-action="draft-desc1" title="Draft this dialect from the Canonical traits via the LLM">' + SB.icon("sparkles", 12) + ' Draft from canonical</button>' +
+        '<textarea data-role="prof-desc2" rows="3" placeholder="Video / motion description...">' + esc(p.desc2 || "") + '</textarea>' +
+        '<label class="icon-label">' + SB.icon("image", 12) + ' Image LoRAs <span class="entity-hint">(path / strength / trigger)</span></label>' +
+        '<div class="lora-list" data-prof-lora-list>' + loraRows + '</div>' +
+        '<button type="button" class="btn btn-ghost btn-small btn-icon" data-action="add-prof-lora" title="Add Image LoRA">' + SB.icon("plus", 13) + '</button>' +
+        '<input type="text" data-role="prof-negative" class="prof-negative" placeholder="Negative additions (optional)" value="' + esc(p.negativeAdd || "") + '">' +
+        '<div class="profile-panel-actions">' +
+            '<button type="button" class="btn btn-ghost btn-xs" data-action="set-default-profile"' + (p.default ? ' disabled' : '') + '>' + (p.default ? '★ Default' : 'Set default') + '</button>' +
+            '<button type="button" class="btn btn-ghost btn-xs" data-action="remove-profile">Remove</button>' +
+        '</div>' +
+    '</div>';
+};
+
+/**
+ * Mount the tabbed profile editor into #profileEditorMount. Renders all profile
+ * panels (only the active one visible) so edits to inactive tabs survive a tab
+ * switch; re-renders on add-arch / set-default / remove (pulling current DOM
+ * values back first). Collection happens later via _collectProfilesFromForm.
+ */
+SB._mountProfileEditor = function (form, entity) {
+    var mount = form.querySelector("#profileEditorMount");
+    if (!mount) return;
+
+    var profiles;
+    if (entity && Array.isArray(entity.profiles) && entity.profiles.length) {
+        profiles = entity.profiles.map(function (p) {
+            return {
+                arch: p.arch, label: p.label || (SB.ARCH_LABELS[p.arch] || p.arch),
+                desc1: p.desc1 || "", desc2: p.desc2 || "",
+                imageLoras: Array.isArray(p.imageLoras) ? p.imageLoras : [],
+                negativeAdd: p.negativeAdd || "", default: !!p.default,
+            };
+        });
+    } else {
+        profiles = [SB.makeArchProfile(SB.DEFAULT_ARCH, {
+            desc1: entity ? entity.desc1 : "", desc2: entity ? entity.desc2 : "",
+            imageLoras: entity ? entity.imageLoras : [],
+        }, true)];
+    }
+
+    function readPanel(panel) {
+        var loras = [];
+        panel.querySelectorAll(".prof-lora-row").forEach(function (row) {
+            loras.push({
+                path: ((row.querySelector('[data-role="lora-path"]') || {}).value || ""),
+                strength: (row.querySelector('[data-role="lora-strength"]') || {}).value || "",
+                trigger: ((row.querySelector('[data-role="lora-trigger"]') || {}).value || ""),
+            });
+        });
+        return {
+            arch: panel.dataset.arch,
+            label: SB.ARCH_LABELS[panel.dataset.arch] || panel.dataset.arch,
+            default: panel.dataset.default === "true",
+            desc1: (panel.querySelector('[data-role="prof-desc1"]') || {}).value || "",
+            desc2: (panel.querySelector('[data-role="prof-desc2"]') || {}).value || "",
+            negativeAdd: (panel.querySelector('[data-role="prof-negative"]') || {}).value || "",
+            imageLoras: loras,
+        };
+    }
+    function syncFromDom() {
+        var next = [];
+        mount.querySelectorAll(".profile-panel").forEach(function (panel) { next.push(readPanel(panel)); });
+        if (next.length) profiles = next;
+    }
+
+    function render() {
+        var archs = profiles.map(function (p) { return p.arch; });
+        var activeArch = (function () {
+            var t = mount.querySelector(".profile-tab.active");
+            return t ? profiles[parseInt(t.dataset.profTab, 10)] : null;
+        })();
+        var activeIdx = 0;
+        var tabsHtml = profiles.map(function (p, i) {
+            return '<button type="button" class="profile-tab" data-prof-tab="' + i + '">' +
+                SB.escapeHtml(p.label || p.arch) + (p.default ? ' ★' : '') + '</button>';
+        }).join("");
+        var addable = SB._profileArchOptions(archs);
+        var addHtml = addable.length
+            ? '<select class="profile-add-arch" data-action="add-arch"><option value="">＋ add model…</option>' +
+                addable.map(function (a) { return '<option value="' + a + '">' + SB.escapeHtml(SB.ARCH_LABELS[a]) + '</option>'; }).join("") +
+              '</select>'
+            : '';
+        var panelsHtml = profiles.map(function (p, i) { return SB._profilePanelHtml(p, i, i === activeIdx); }).join("");
+        mount.innerHTML = '<div class="profile-tabs">' + tabsHtml + addHtml + '</div>' +
+                          '<div class="profile-panels">' + panelsHtml + '</div>';
+        var firstTab = mount.querySelector('.profile-tab[data-prof-tab="' + activeIdx + '"]');
+        if (firstTab) firstTab.classList.add("active");
+        wire();
+    }
+
+    function wire() {
+        mount.querySelectorAll(".profile-tab").forEach(function (tab) {
+            tab.addEventListener("click", function () {
+                var i = tab.dataset.profTab;
+                mount.querySelectorAll(".profile-tab").forEach(function (t) { t.classList.remove("active"); });
+                tab.classList.add("active");
+                mount.querySelectorAll(".profile-panel").forEach(function (pl) {
+                    pl.classList.toggle("active", pl.dataset.profPanel === i);
+                });
+            });
+        });
+        var addSel = mount.querySelector('[data-action="add-arch"]');
+        if (addSel) addSel.addEventListener("change", function () {
+            if (!addSel.value) return;
+            syncFromDom();
+            profiles.push(SB.makeArchProfile(addSel.value, {}, profiles.length === 0));
+            render();
+        });
+        mount.querySelectorAll(".profile-panel").forEach(function (panel) {
+            var addLora = panel.querySelector('[data-action="add-prof-lora"]');
+            if (addLora) addLora.addEventListener("click", function () {
+                var list = panel.querySelector("[data-prof-lora-list]");
+                var tmp = document.createElement("div");
+                tmp.innerHTML = SB._profileLoraRowHtml({});
+                var row = tmp.firstChild;
+                list.appendChild(row);
+                row.querySelector('[data-action="remove-prof-lora"]').addEventListener("click", function () { row.remove(); });
+            });
+            panel.querySelectorAll('[data-action="remove-prof-lora"]').forEach(function (b) {
+                b.addEventListener("click", function () { b.closest(".prof-lora-row").remove(); });
+            });
+            var draftBtn = panel.querySelector('[data-action="draft-desc1"]');
+            if (draftBtn) draftBtn.addEventListener("click", function () {
+                SB._draftDescFromCanonical(form, panel, draftBtn);
+            });
+            var setDef = panel.querySelector('[data-action="set-default-profile"]');
+            if (setDef) setDef.addEventListener("click", function () {
+                syncFromDom();
+                var idx = parseInt(panel.dataset.profPanel, 10);
+                profiles.forEach(function (p, i) { p.default = (i === idx); });
+                render();
+            });
+            var rem = panel.querySelector('[data-action="remove-profile"]');
+            if (rem) rem.addEventListener("click", function () {
+                if (profiles.length <= 1) { alert("An entity needs at least one model profile."); return; }
+                syncFromDom();
+                var idx = parseInt(panel.dataset.profPanel, 10);
+                var wasDefault = profiles[idx] && profiles[idx].default;
+                profiles.splice(idx, 1);
+                if (wasDefault && profiles.length) profiles[0].default = true;
+                render();
+            });
+        });
+    }
+
+    render();
+};
+
+/** Collect the tabbed profile editor's panels into normalized profiles. */
+SB._collectProfilesFromForm = function (form) {
+    var mount = form.querySelector("#profileEditorMount");
+    if (!mount) return null;
+    var input = [];
+    mount.querySelectorAll(".profile-panel").forEach(function (panel) {
+        var loras = [];
+        panel.querySelectorAll(".prof-lora-row").forEach(function (row) {
+            var pth = ((row.querySelector('[data-role="lora-path"]') || {}).value || "").trim();
+            if (!pth) return;
+            loras.push({
+                path: pth,
+                strength: (row.querySelector('[data-role="lora-strength"]') || {}).value || "",
+                trigger: ((row.querySelector('[data-role="lora-trigger"]') || {}).value || "").trim(),
+            });
+        });
+        input.push({
+            arch: panel.dataset.arch,
+            default: panel.dataset.default === "true",
+            desc1: ((panel.querySelector('[data-role="prof-desc1"]') || {}).value || "").trim(),
+            desc2: ((panel.querySelector('[data-role="prof-desc2"]') || {}).value || "").trim(),
+            negativeAdd: ((panel.querySelector('[data-role="prof-negative"]') || {}).value || "").trim(),
+            imageLoras: loras,
+        });
+    });
+    return SB.normalizeProfiles(input);
+};
+
+/**
+ * Draft a profile's desc1 from the entity's Canonical traits, in the active
+ * tab's arch dialect, via the LLM (/api/draft_prompt). Fills the panel's desc1.
+ */
+SB._draftDescFromCanonical = async function (form, panel, btn) {
+    var canonicalEl = form.querySelector('[name="canonical"]');
+    var canonical = canonicalEl ? canonicalEl.value.trim() : "";
+    var arch = panel.dataset.arch;
+    var sys = SB.ARCH_DRAFT_PROMPTS[arch];
+    if (!canonical) { alert("Fill in the Canonical traits field first — it's the source for drafting."); return; }
+    if (!sys) { alert("No draft dialect configured for arch: " + arch); return; }
+
+    var apiBase = SB.getApiBaseUrl();
+    if (!apiBase) { alert("Configure the backend API URL in Settings first."); return; }
+    var s = SB.loadSettings();
+    var descEl = panel.querySelector('[data-role="prof-desc1"]');
+
+    var oldLabel = btn.innerHTML;
+    btn.disabled = true;
+    btn.classList.add("llm-busy");
+    btn.innerHTML = SB.icon("sparkles", 12) + " Drafting…";
+    try {
+        var res = await fetch(apiBase + "/api/draft_prompt", {
+            method: "POST",
+            headers: SB.comfyHeaders(),
+            body: JSON.stringify({
+                canonical: canonical,
+                system_prompt: sys,
+                ollama_url: s.ollamaUrl,
+                ollama_model: s.ollamaModel,
+                temperature: s.ollamaTemperature,
+            }),
+        });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Draft failed");
+        if (descEl && data.text) descEl.value = data.text;
+    } catch (err) {
+        console.error("[draft] error:", err);
+        alert("Draft failed: " + err.message);
+    } finally {
+        btn.disabled = false;
+        btn.classList.remove("llm-busy");
+        btn.innerHTML = oldLabel;
+    }
+};
+
 // ---- Entity editor (left panel) ----
 
 SB.renderEntityEditor = function (type, title, subtitle) {
@@ -67,6 +318,27 @@ SB.renderEntityEditor = function (type, title, subtitle) {
             <input name="checkpoint" type="text" placeholder="Model filename (checkpoint or UNET)" value="${initialCheckpoint}" />
         </div>` : "";
 
+    // Prompt / profile groups. Styles keep the flat single-model form; other
+    // entity types get arch-neutral Canonical traits + the per-arch tabbed
+    // profile editor (mounted after innerHTML by _mountProfileEditor).
+    const promptGroupsHtml = (type === "styles") ? `
+                <div class="form-group">
+                    <div class="form-group-label">Prompt &amp; LoRAs</div>
+                    <div class="entity-form-row"><textarea name="desc1" rows="3" placeholder="Image prompt description...">${v("desc1")}</textarea></div>
+                    <div class="entity-form-row"><textarea name="desc2" rows="3" placeholder="Video / motion description...">${v("desc2")}</textarea></div>
+                    <label class="icon-label">${SB.icon("image", 12)} Image LoRAs</label>
+                    <div class="lora-list" data-lora-list="image">${imageRowsHtml}</div>
+                    <button type="button" class="btn btn-ghost btn-small btn-icon" data-action="add-image-lora" title="Add Image LoRA">${SB.icon("plus", 13)}</button>
+                </div>` : `
+                <div class="form-group">
+                    <div class="form-group-label">Canonical traits <span class="entity-hint">· arch-neutral, drives drafting</span></div>
+                    <textarea name="canonical" rows="4" placeholder="Shared facts, e.g. silver hair, blue eyes, scar on left cheek">${v("canonical")}</textarea>
+                </div>
+                <div class="form-group form-group--accent">
+                    <div class="form-group-label">Render profiles</div>
+                    <div class="profile-editor" id="profileEditorMount"></div>
+                </div>`;
+
     const controlPanel = SB.$("#controlPanel");
     controlPanel.innerHTML = `
         <div class="panel-header">
@@ -83,96 +355,81 @@ SB.renderEntityEditor = function (type, title, subtitle) {
             <form class="entity-form" data-entity-type="${type}">
                 <input type="hidden" name="entityId" value="${initialEntityId}">
                 <input type="hidden" name="parentId" value="${activeEntity && activeEntity.parentId ? esc(activeEntity.parentId) : (SB._entityParentId[type] || "")}">
-                <div class="entity-form-row"><input name="name" type="text" placeholder="Name" value="${v("name")}" required /></div>
-                <div class="entity-form-row"><input name="tag" type="text" placeholder="Wildcard tag" value="${v("tag")}" required /></div>
-                ${modelArchRowHtml}
-                ${checkpointRowHtml}
-                <div class="entity-form-row"><textarea name="desc1" rows="2" placeholder="Image prompt description...">${v("desc1")}</textarea></div>
-                <div class="entity-form-row"><textarea name="desc2" rows="2" placeholder="Video / motion description...">${v("desc2")}</textarea></div>
-                <div class="entity-form-row">
-                    <label class="icon-label">${SB.icon("image", 12)} Image LoRAs</label>
-                    <div class="lora-list" data-lora-list="image">${imageRowsHtml}</div>
-                    <button type="button" class="btn btn-ghost btn-small btn-icon" data-action="add-image-lora" title="Add Image LoRA">${SB.icon("plus", 13)}</button>
+
+                <div class="form-group">
+                    <div class="form-group-label">Identity</div>
+                    <div class="entity-form-row entity-form-row-inline">
+                        <input name="name" type="text" placeholder="Name" value="${v("name")}" required style="flex:2" />
+                        <input name="tag" type="text" placeholder="Wildcard tag" value="${v("tag")}" required style="flex:1" />
+                    </div>
+                    ${modelArchRowHtml}
+                    ${checkpointRowHtml}
+                    <div class="entity-form-row"><input name="childTags" type="text" placeholder="Children (tags, comma-separated)" value="${activeEntity && activeEntity.childTags ? esc(activeEntity.childTags.join(", ")) : ""}" /></div>
+                    <div class="entity-form-row"><textarea name="notes" rows="2" placeholder="Notes...">${v("notes")}</textarea></div>
                 </div>
-                <div class="entity-form-row">
-                    <label class="icon-label">${SB.icon("video", 12)} WAN LoRAs</label>
-                    <div class="lora-list" data-lora-list="wan">${wanRowsHtml}</div>
-                    <button type="button" class="btn btn-ghost btn-small btn-icon" data-action="add-wan-lora" title="Add WAN LoRA">${SB.icon("plus", 13)}</button>
+
+                ${promptGroupsHtml}
+
+                <div class="form-group form-collapsible" data-collapsed="true">
+                    <button type="button" class="form-group-label form-collapsible-header" data-action="toggle-collapse">
+                        <span>${SB.icon("video", 12)} Video — WAN LoRAs</span>
+                        <span class="form-collapse-chev">${SB.icon("chevron-right", 14)}</span>
+                    </button>
+                    <div class="form-collapsible-body">
+                        <div class="lora-list" data-lora-list="wan">${wanRowsHtml}</div>
+                        <button type="button" class="btn btn-ghost btn-small btn-icon" data-action="add-wan-lora" title="Add WAN LoRA">${SB.icon("plus", 13)}</button>
+                    </div>
                 </div>
-                <div class="entity-form-row"><textarea name="notes" rows="1" placeholder="Notes...">${v("notes")}</textarea></div>
-                ${type === "characters" ? `<div class="entity-form-row">
-                    <label class="icon-label">${SB.icon("body", 12)} A-Pose prompt override</label>
-                    <textarea name="aPosePrompt" rows="2" placeholder="Leave blank for global default...">${activeEntity && activeEntity.aPosePrompt ? esc(activeEntity.aPosePrompt) : ""}</textarea>
-                </div>` : ""}
-                <div class="entity-form-row">
-                    <label class="icon-label">${SB.icon("layers", 12)} Children (tags, comma-separated)</label>
-                    <input name="childTags" type="text" placeholder="e.g. Profession, outfit1, mood" value="${activeEntity && activeEntity.childTags ? esc(activeEntity.childTags.join(", ")) : ""}" />
-                </div>
-                <div class="entity-form-row">
-                    <label class="icon-label">${SB.icon("git-branch", 12)} Variants</label>
-                    <div class="variant-list" id="variantList">${(function () {
-                        var variants = activeEntity && activeEntity.variants ? activeEntity.variants : [];
-                        if (!variants.length) return '<div class="variant-empty">No variants yet</div>';
-                        return variants.map(function (vr, vi) {
-                            return '<div class="variant-row" data-variant-idx="' + vi + '">' +
-                                '<input type="text" data-role="variant-tag" placeholder="Tag (e.g. casual)" value="' + esc(vr.tag || "") + '" />' +
-                                '<input type="text" data-role="variant-desc" placeholder="Description override" value="' + esc(vr.desc1 || "") + '" />' +
-                                '<button type="button" class="lora-remove-btn" data-action="remove-variant">&times;</button>' +
-                            '</div>';
-                        }).join('');
-                    })()}</div>
-                    <button type="button" class="btn btn-ghost btn-small btn-icon" data-action="add-variant" title="Add variant">${SB.icon("plus", 13)}</button>
-                </div>
+
                 <div class="entity-form-actions">
                     <button type="submit" class="btn btn-primary btn-icon" title="${activeEntity ? "Update" : "Save"}">${SB.icon("save", 15)}</button>
-                    <button type="button" class="btn btn-ghost btn-icon" data-action="clear-form" title="New">${SB.icon("plus", 15)}</button>
+                    ${activeEntity ? '<button type="button" class="btn btn-ghost btn-small" data-action="clone-entity" title="Duplicate this entity">' + SB.icon("copy", 14) + ' Clone</button>' : ""}
                     ${activeEntity ? '<button type="button" class="btn btn-danger btn-icon" data-action="delete-entity" title="Delete">' + SB.icon("trash", 15) + '</button>' : ""}
                 </div>
             </form>
-        </div>
-        <div class="control-panel-tabs">
-            <div class="control-mini-tab active" data-mini-tab="all"></div>
-            <div class="control-mini-tab" data-mini-tab="recent"></div>
-            <div class="control-mini-tab" data-mini-tab="export"></div>
         </div>
     `;
 
     const form = controlPanel.querySelector(".entity-form");
     form.addEventListener("submit", SB.handleEntityFormSubmit);
 
-    form.querySelector('[data-action="clear-form"]').addEventListener("click", () => {
-        // Use "__new__" sentinel so renderEntityEditor knows NOT to auto-select entities[0]
-        SB.state.activeEntity[type] = "__new__";
-        // Re-render so the button changes from "Update" to "Save" and form is blank
+    // Collapsible group headers (Video) toggle their group.
+    form.querySelectorAll('[data-action="toggle-collapse"]').forEach(function (hdr) {
+        hdr.addEventListener("click", function () {
+            var grp = hdr.closest(".form-collapsible");
+            if (grp) grp.dataset.collapsed = grp.dataset.collapsed === "true" ? "false" : "true";
+        });
+    });
+
+    // Clone — duplicate the active entity into a new one (fresh id + outputs).
+    const cloneBtn = form.querySelector('[data-action="clone-entity"]');
+    if (cloneBtn && activeEntity) cloneBtn.addEventListener("click", () => {
+        var src = SB.loadEntities(type).find(e => e.id === activeEntity.id);
+        if (!src) return;
+        var copy = JSON.parse(JSON.stringify(src));
+        copy.id = `${type}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+        copy.name = (src.name || "Untitled") + " copy";
+        copy.createdAt = Date.now();
+        delete copy.updatedAt;
+        delete copy.media;                       // start with fresh A-Poses/refs
+        if (Array.isArray(copy.profiles)) copy.profiles.forEach(p => { p.id = SB._profileUid(); });
+        SB.addEntity(type, copy);
+        SB.state.activeEntity[type] = copy.id;
         SB.renderEntityEditor(type, SB.getEditorTitleForType(type), SB.getEditorSubtitleForType(type));
         SB.renderEntityPreview(type, SB.getPreviewTitleForType(type));
+        if (SB.renderNav) SB.renderNav();
     });
 
     const imgList = form.querySelector('[data-lora-list="image"]');
     const wanList = form.querySelector('[data-lora-list="wan"]');
-    form.querySelector('[data-action="add-image-lora"]').addEventListener("click", () => SB.addImageLoraRow(imgList));
+    const addImgBtn = form.querySelector('[data-action="add-image-lora"]');
+    if (addImgBtn && imgList) addImgBtn.addEventListener("click", () => SB.addImageLoraRow(imgList));
     form.querySelector('[data-action="add-wan-lora"]').addEventListener("click", () => SB.addWanLoraRow(wanList));
-    imgList.querySelectorAll('[data-lora-row="image"]').forEach(row => SB.wireLoraRow(row, imgList));
+    if (imgList) imgList.querySelectorAll('[data-lora-row="image"]').forEach(row => SB.wireLoraRow(row, imgList));
     wanList.querySelectorAll('[data-lora-row="wan"]').forEach(row => SB.wireLoraRow(row, wanList));
 
-    // Variant add/remove
-    var variantList = form.querySelector("#variantList");
-    form.querySelector('[data-action="add-variant"]').addEventListener("click", function () {
-        var emptyMsg = variantList.querySelector(".variant-empty");
-        if (emptyMsg) emptyMsg.remove();
-        var idx = variantList.querySelectorAll(".variant-row").length;
-        var row = document.createElement("div");
-        row.className = "variant-row";
-        row.dataset.variantIdx = idx;
-        row.innerHTML = '<input type="text" data-role="variant-tag" placeholder="Tag (e.g. casual)" />' +
-            '<input type="text" data-role="variant-desc" placeholder="Description override" />' +
-            '<button type="button" class="lora-remove-btn" data-action="remove-variant">&times;</button>';
-        variantList.appendChild(row);
-        row.querySelector('[data-action="remove-variant"]').addEventListener("click", function () { row.remove(); });
-    });
-    variantList.querySelectorAll('[data-action="remove-variant"]').forEach(function (btn) {
-        btn.addEventListener("click", function () { btn.closest(".variant-row").remove(); });
-    });
+    // Non-style entities use the per-arch tabbed profile editor.
+    if (type !== "styles") SB._mountProfileEditor(form, activeEntity);
 
     const deleteBtn = form.querySelector('[data-action="delete-entity"]');
     if (deleteBtn && activeEntity) {
@@ -432,13 +689,14 @@ SB.renderEntityPreview = function (type, title) {
         : `No ${type} selected yet. Once you save one, it will appear here as a card.`;
 
     let stepSectionHtml = "";
-    var isGenerating = gen && activeEntity && gen.entityId === activeEntity.id && gen.type === type;
+    // Only the quick-gen inline preview — NOT showcase / ref / views jobs, which
+    // run in the char-ref panel and have their own progress UI. Without this, a
+    // showcase frame leaks into the quick-gen preview area on mini-preview return.
+    var isGenerating = gen && activeEntity && gen.entityId === activeEntity.id && gen.type === type && !SB._charRefMode;
     if (activeEntity) {
         const key = SB.entityKey(type, activeEntity.id);
         const stepOutputs = SB.lastStepOutputs[key] || {};
-        const currentStep = SB.lastStepSelected[key] || "1";
-        const steps = ["1", "2", "3"];
-        const stepButtonsHtml = steps.map(s => `<button class="step-btn ${currentStep === s ? "active" : ""}" data-step="${s}">Step ${s}</button>`).join("");
+        const currentStep = "1";
         const images = stepOutputs[currentStep] || [];
 
         var resultHtml;
@@ -463,94 +721,42 @@ SB.renderEntityPreview = function (type, title) {
             resultHtml = '<div class="step-empty">No preview for this step yet. Click "Quick image" to generate.</div>';
         }
 
+        var _orient = SB._quickGenOrientation || "portrait";
         stepSectionHtml = `<div class="step-section"><div class="step-controls">
             <button class="btn btn-primary btn-small btn-icon" data-action="quick-preview" title="Quick generate"${isGenerating ? ' disabled' : ''}>${SB.icon("sparkles", 14)}</button>
-            ${stepButtonsHtml}
+            <button class="btn btn-ghost btn-small btn-icon" data-action="quick-orient" title="Orientation: ${_orient} (click to change)">${SB._orientGlyph(_orient)}</button>
             <button class="btn btn-ghost btn-small btn-icon" data-action="regenerate" title="Regenerate"${isGenerating ? ' disabled' : ''}>${SB.icon("refresh-cw", 14)}</button>
         </div>
         <div class="step-result">${resultHtml}</div></div>`;
     }
 
-    // A-Pose panel (characters only) — rendered into standalone #aposePanel
-    // Collects A-Pose images from ancestors, siblings (same-level children), and active entity
-    var aposePanel = SB.$("#aposePanel");
+    // Char-ref panel (characters only): a persistent 3-tab shell
+    // (Showcase / Ref Sheet / Training) rendered into #charRefPanel. The active
+    // tab's content is rendered into #charRefContent below (see wiring).
+    var charRefPanel = SB.$("#charRefPanel");
     if (type === "characters" && activeEntity) {
-        var navPath = SB._entityNavPath[type] || [];
-        var allEntities = SB.loadEntities(type);
-        var seenIds = {};
-        var branchEntities = [];
-
-        // 1. Add ancestor entities from the nav path
-        navPath.forEach(function (id) {
-            var e = allEntities.find(function (ent) { return ent.id === id; });
-            if (e && !seenIds[e.id]) { branchEntities.push(e); seenIds[e.id] = true; }
-        });
-
-        // 2. Add all siblings at the current level (children of the deepest nav parent)
-        var currentParentId = navPath.length ? navPath[navPath.length - 1] : null;
-        var siblings = SB._getChildEntities(type, currentParentId);
-        siblings.sort(function (a, b) { return a.name.localeCompare(b.name); });
-        siblings.forEach(function (e) {
-            if (!seenIds[e.id]) { branchEntities.push(e); seenIds[e.id] = true; }
-        });
-
-        // 3. Ensure active entity is included
-        if (!seenIds[activeEntity.id]) {
-            branchEntities.push(activeEntity);
-            seenIds[activeEntity.id] = true;
+        // Reset the mode when switching characters; default to Showcase.
+        if (SB._charRefLastEntityId !== activeEntity.id) SB._charRefMode = null;
+        SB._charRefLastEntityId = activeEntity.id;
+        var _CR_TABS = { showcase: 1, refsheet: 1, training: 1 };
+        if (!_CR_TABS[SB._charRefMode]) SB._charRefMode = "showcase";
+        var _crTab = SB._charRefMode;
+        function _crTabBtn(id, label, ic) {
+            return '<button type="button" class="char-ref-tab' + (_crTab === id ? ' char-ref-tab--active' : '') +
+                '" data-tab="' + id + '">' + (SB.icon ? SB.icon(ic, 13) : '') + ' ' + label + '</button>';
         }
-
-        // Build slides: only include entities that have an A-Pose, plus the
-        // active entity (so the user can see "No A-Pose" and generate one).
-        var slides = [];
-        branchEntities.forEach(function (e) {
-            var eAPose = SB._activeAPoseUrl(e);
-            if (eAPose || e.id === activeEntity.id) {
-                slides.push({ entity: e, url: eAPose || null, name: e.name });
-            }
-        });
-        // Default to showing the active entity's slide
-        var currentIdx = slides.findIndex(function (s) { return s.entity.id === activeEntity.id; });
-        if (currentIdx < 0) currentIdx = slides.length - 1;
-        SB._aposeSlideIdx = currentIdx;
-        SB._aposeSlides = slides;
-
-        var slide = slides[currentIdx];
-        var hasMultiple = slides.length > 1;
-        var aPoseUrl = slide ? slide.url : null;
-        var slideName = slide ? slide.name : activeEntity.name;
-
-        aposePanel.classList.add("apose-panel--visible");
-        aposePanel.innerHTML =
-            '<div class="apose-preview" id="aposePreview">' +
-                (aPoseUrl
-                    ? '<img src="' + esc(SB.resolveImageUrl(aPoseUrl)) + '" alt="A-Pose" />'
-                    : '<div class="apose-empty">' + (SB.icon ? SB.icon("body", 32) : "") + '<br>No A-Pose</div>') +
+        charRefPanel.classList.add("char-ref-panel--visible");
+        charRefPanel.innerHTML =
+            '<div class="char-ref-tabs">' +
+                _crTabBtn("showcase", "Showcase", "video") +
+                _crTabBtn("refsheet", "Ref Sheet", "grid") +
+                _crTabBtn("training", "Training", "database") +
             '</div>' +
-            (hasMultiple ? '<div class="apose-nav">' +
-                '<button class="apose-nav-btn" id="aposePrev">' + SB.icon("chevron-left", 16) + '</button>' +
-                '<span class="apose-nav-label" id="aposeNavLabel">' + esc(slideName) + ' (' + (currentIdx + 1) + '/' + slides.length + ')</span>' +
-                '<button class="apose-nav-btn" id="aposeNext">' + SB.icon("chevron-right", 16) + '</button>' +
-            '</div>' : '<div class="apose-nav"><span class="apose-nav-label">' + esc(slideName) + '</span></div>') +
-            '<div class="apose-overlay">' +
-                '<div class="apose-progress" id="aposeProgress" style="display:none;">' +
-                    '<div class="shot-video-progress-track"><div class="shot-video-progress-fill" id="aposeFill"></div></div>' +
-                    '<span id="aposePct"></span>' +
-                '</div>' +
-                '<div class="apose-controls">' +
-                    '<button class="btn btn-primary btn-small" id="aposeGenBtn">' + SB.icon("body", 14) + ' A-Pose</button>' +
-                    '<button class="btn btn-ghost btn-small" id="refSheetGenBtn" ' + (aPoseUrl ? '' : 'disabled title="Generate an A-Pose first"') + '>' + SB.icon("grid", 14) + ' Ref</button>' +
-                    '<button class="btn btn-ghost btn-small" id="trainingDataBtn">' + SB.icon("database", 14) + ' Train</button>' +
-                '</div>' +
-                '<span class="apose-status" id="aposeStatus"></span>' +
-            '</div>' +
-            SB._aposeSelectorHtml(slide ? slide.entity : activeEntity) +
-            SB._refSheetStripHtml(slide ? slide.entity : activeEntity);
+            '<div class="char-ref-content" id="charRefContent"></div>';
     } else {
-        aposePanel.classList.remove("apose-panel--visible");
-        aposePanel.innerHTML = "";
-        SB._aposeSlides = [];
-        SB._aposeSlideIdx = 0;
+        charRefPanel.classList.remove("char-ref-panel--visible");
+        charRefPanel.innerHTML = "";
+        SB._charRefMode = null;   // leave the inline view when no character panel
     }
 
     const generationPanel = SB.$("#generationPanel");
@@ -560,22 +766,34 @@ SB.renderEntityPreview = function (type, title) {
             <div class="pill">BranchingWildcard Preview</div>
         </div>
         <div class="generation-columns">
-            <div class="generation-body">
-                <div class="prompt-preview">${wildcardSnippet}</div>
+            <div class="generation-body gen-col-main">
                 ${stepSectionHtml}
-                <div class="gallery" id="wildcardGallery"></div>
                 ${activeEntity ? `
                     <div style="font-size:0.8rem;opacity:0.9;margin-top:0.4rem;"><strong>Name:</strong> ${esc(activeEntity.name)}<br/><strong>Tag:</strong> ${esc(activeEntity.tag)}</div>
                     <div style="font-size:0.8rem;opacity:0.95;"><strong>Notes:</strong> ${activeEntity.notes ? esc(activeEntity.notes) : "—"}</div>
                     ${type !== "characters" ? '<div style="margin-top:6px;"><button class="btn btn-ghost btn-small" id="trainingDataBtn">' + SB.icon("database", 14) + ' Training Data</button></div>' : ''}
                 ` : ""}
             </div>
+            <div class="generation-body gen-col-mapping">
+                <div class="gen-col-mapping-label">Mapping for current quick gen</div>
+                <div class="prompt-preview">${wildcardSnippet}</div>
+            </div>
         </div>
+        <div class="gallery generation-gallery-row" id="wildcardGallery"></div>
     `;
 
     if (activeEntity) {
         const quickBtn = generationPanel.querySelector('[data-action="quick-preview"]');
         quickBtn.addEventListener("click", () => SB.generateQuickImageForEntity(type, activeEntity.id, quickBtn));
+        const orientBtn = generationPanel.querySelector('[data-action="quick-orient"]');
+        if (orientBtn) orientBtn.addEventListener("click", function () {
+            var order = ["portrait", "landscape", "square"];
+            var cur = SB._quickGenOrientation || "portrait";
+            var next = order[(order.indexOf(cur) + 1) % order.length];
+            SB._quickGenOrientation = next;
+            orientBtn.textContent = SB._orientGlyph(next);
+            orientBtn.title = "Orientation: " + next + " (click to change)";
+        });
         const key = SB.entityKey(type, activeEntity.id);
         generationPanel.querySelectorAll(".step-btn").forEach(btn => {
             btn.addEventListener("click", () => {
@@ -601,73 +819,37 @@ SB.renderEntityPreview = function (type, title) {
         });
         SB.renderEntityGallery(type, activeEntity.id);
 
-        // A-Pose generation (characters only) — buttons are in #aposePanel
-        var aposeBtn = aposePanel.querySelector("#aposeGenBtn");
-        if (aposeBtn && type === "characters") {
-            aposeBtn.addEventListener("click", function () {
-                SB._generateAPose(activeEntity, aposeBtn);
+        // ---- Char-ref tabs (characters): switch + render the active tab into
+        // #charRefContent. The shell (tab bar + content div) is built above. ----
+        var charRefContent = charRefPanel.querySelector("#charRefContent");
+        charRefPanel.querySelectorAll(".char-ref-tab").forEach(function (tabBtn) {
+            tabBtn.addEventListener("click", function () {
+                SB._charRefMode = tabBtn.dataset.tab;
+                SB.renderEntityPreview(type, title);
             });
+        });
+        if (charRefContent && type === "characters") {
+            if (SB._charRefMode === "refsheet") {
+                SB._renderCharRefSheetView(charRefContent, activeEntity, "refsheet");
+            } else if (SB._charRefMode === "training") {
+                if (SB._renderTrainingInline) SB._renderTrainingInline(charRefContent, type, activeEntity);
+            } else {
+                // showcase (default tab)
+                if (SB.showcaseUI && SB.showcaseUI.renderInto) SB.showcaseUI.renderInto(charRefContent, activeEntity);
+            }
+            // Keep a running showcase's preview visible (inline here, or the
+            // floating mini-preview when another tab/feature is showing).
+            if (SB.showcaseUI && SB.showcaseUI.syncMiniPreview) SB.showcaseUI.syncMiniPreview();
         }
-        // Reference sheet generation (characters only, needs A-Pose first)
-        var refSheetBtn = aposePanel.querySelector("#refSheetGenBtn");
-        if (refSheetBtn && type === "characters") {
-            refSheetBtn.addEventListener("click", function () {
-                SB._generateRefSheet(activeEntity, refSheetBtn);
-            });
-        }
-        // Training data batch generation — could be in aposePanel (characters) or generationPanel (others)
-        var trainingBtn = aposePanel.querySelector("#trainingDataBtn") || generationPanel.querySelector("#trainingDataBtn");
+
+        // Training data batch generation for NON-character entities (button lives
+        // in the generation panel; characters use the Training tab above).
+        var trainingBtn = generationPanel.querySelector("#trainingDataBtn");
         if (trainingBtn) {
             trainingBtn.addEventListener("click", function () {
                 SB._showTrainingDataPanel(type, activeEntity);
             });
         }
-        // Saved reference sheet — click thumbnail to expand into a modal.
-        // Re-wired after each slide change since the strip is rebuilt per entity.
-        function _wireRefSheetStrip() {
-            var strip = aposePanel.querySelector("#aposeRefSheet");
-            if (!strip) return;
-            strip.addEventListener("click", function () {
-                var slides = SB._aposeSlides || [];
-                var s = slides[SB._aposeSlideIdx];
-                var ent = s ? s.entity : activeEntity;
-                SB._showRefSheetModal(ent);
-            });
-        }
-        _wireRefSheetStrip();
-        SB._wireAposePicker(aposePanel);
-
-        // A-Pose slide navigation (prev/next through branch entities)
-        var aposePrev = aposePanel.querySelector("#aposePrev");
-        var aposeNext = aposePanel.querySelector("#aposeNext");
-        function _updateAposeSlide(newIdx) {
-            var slides = SB._aposeSlides || [];
-            if (!slides.length) return;
-            newIdx = ((newIdx % slides.length) + slides.length) % slides.length; // wrap around
-            SB._aposeSlideIdx = newIdx;
-            var s = slides[newIdx];
-            var previewEl = document.getElementById("aposePreview");
-            if (previewEl) {
-                previewEl.innerHTML = s.url
-                    ? '<img src="' + SB.escapeHtml(SB.resolveImageUrl(s.url)) + '" alt="A-Pose" />'
-                    : '<div class="apose-empty">' + (SB.icon ? SB.icon("body", 32) : "") + '<br>No A-Pose</div>';
-            }
-            var label = document.getElementById("aposeNavLabel");
-            if (label) label.textContent = s.name + ' (' + (newIdx + 1) + '/' + slides.length + ')';
-            // Rebuild per-entity extras (A-Pose picker + saved ref sheet) in order
-            var oldPicker = aposePanel.querySelector("#aposePicker");
-            if (oldPicker) oldPicker.remove();
-            var oldStrip = aposePanel.querySelector("#aposeRefSheet");
-            if (oldStrip) oldStrip.remove();
-            var pickerHtml = SB._aposeSelectorHtml(s.entity);
-            var newStripHtml = SB._refSheetStripHtml(s.entity);
-            if (pickerHtml) aposePanel.insertAdjacentHTML("beforeend", pickerHtml);
-            if (newStripHtml) aposePanel.insertAdjacentHTML("beforeend", newStripHtml);
-            SB._wireAposePicker(aposePanel);
-            _wireRefSheetStrip();
-        }
-        if (aposePrev) aposePrev.addEventListener("click", function () { _updateAposeSlide(SB._aposeSlideIdx - 1); });
-        if (aposeNext) aposeNext.addEventListener("click", function () { _updateAposeSlide(SB._aposeSlideIdx + 1); });
     }
 
     // Entity pick-card wiring is done in renderEntityEditor to avoid
