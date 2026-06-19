@@ -4,9 +4,11 @@
 window.SB = window.SB || {};
 
 // ---- Preview Frame Animator ----
-// Collects individual preview frames and loops through them client-side.
+// Collects individual preview frames and loops through them client-side. There
+// is no frame cap — the full streamed sequence is always previewable; memory is
+// bounded by clearing each sampler step's burst before the next (see addFrame).
 // Usage:
-//   var anim = new SB.PreviewAnimator(imgElement, { fps: 12, maxFrames: 60 });
+//   var anim = new SB.PreviewAnimator(imgElement, { fps: 12 });
 //   // In onPreview:
 //   anim.addFrame(blobUrl);
 //   // On complete/error:
@@ -16,26 +18,45 @@ SB.PreviewAnimator = function (imgEl, opts) {
     opts = opts || {};
     this._img = imgEl;
     this._fps = opts.fps || 12;
-    this._maxFrames = opts.maxFrames || 60;
+    // There is no frame cap: the full streamed sequence is always previewable,
+    // however long. Memory is bounded by per-burst clearing — each sampler step
+    // re-streams the whole clip from frame 0 as a fast burst, and a gap larger
+    // than _burstGapMs marks a new burst and clears the previous one (addFrame),
+    // so the buffer only ever holds ~one clip's frames.
+    this._burstGapMs = opts.burstGapMs || 250;
     this._frames = [];       // array of blob URLs
     this._frameIdx = 0;
+    this._lastFrameAt = null;
     this._timer = null;
     this._running = false;
 };
 
+// Drop the buffered frames (between bursts) WITHOUT revoking their blob URLs.
+// Preview frames are shared by multiple views (the inline panel + the floating
+// mini-preview) and revoking a URL one view still shows would blank/break it.
+// They're tiny and released on page reload, so we intentionally leak them.
+SB.PreviewAnimator.prototype._clearFrames = function () {
+    this._frames = [];
+    this._frameIdx = 0;
+};
+
 SB.PreviewAnimator.prototype.addFrame = function (url) {
     if (!url) return;
-    this._frames.push(url);
-    // Evict oldest frames if over limit (revoke their blob URLs)
-    while (this._frames.length > this._maxFrames) {
-        var old = this._frames.shift();
-        if (old && old.startsWith("blob:")) try { URL.revokeObjectURL(old); } catch (e) {}
-        // Adjust index so it doesn't point past the array
-        if (this._frameIdx > 0) this._frameIdx--;
+    var now = (typeof performance !== "undefined" ? performance.now() : Date.now());
+    // New burst = new sampler step re-rendering the clip from frame 0. Drop the
+    // previous step's frames so we animate one complete sequence, not a sliding tail.
+    if (this._lastFrameAt != null && (now - this._lastFrameAt) > this._burstGapMs) {
+        this._clearFrames();
     }
-    // Show immediately if this is the first frame
+    this._lastFrameAt = now;
+    this._frames.push(url);
+    // No frame cap: the per-step burst clear above already bounds the buffer to
+    // one clip, so we always keep the full streamed sequence (whatever its
+    // length) instead of truncating the very clip being previewed.
+    // Show immediately if this is the first frame of a (re)started sequence
     if (this._frames.length === 1 && this._img) {
         this._img.src = url;
+        this._frameIdx = 0;
     }
     // Start looping once we have ≥2 frames
     if (this._frames.length >= 2 && !this._running) {
@@ -62,11 +83,8 @@ SB.PreviewAnimator.prototype.stop = function () {
 
 SB.PreviewAnimator.prototype.destroy = function () {
     this.stop();
-    // Revoke all blob URLs
-    for (var i = 0; i < this._frames.length; i++) {
-        var u = this._frames[i];
-        if (u && u.startsWith("blob:")) try { URL.revokeObjectURL(u); } catch (e) {}
-    }
+    // Don't revoke — frames may still be referenced by another view (mini-preview
+    // / inline panel sharing the same blob URLs). They leak until page reload.
     this._frames = [];
     this._frameIdx = 0;
     this._img = null;
@@ -263,6 +281,48 @@ SB._extractPromptText = function (histData, promptId, outputNode) {
     return null;
 };
 
+// ---- Derive video output dimensions from a source image's aspect ratio ----
+// Loads the image to read its natural size, then produces width/height that
+// match its aspect ratio while fitting inside the configured target as a
+// bounding box: the long/short output edges never exceed the configured
+// long/short edges, so the user's hardware-based resolution cap is respected
+// regardless of source orientation. Dimensions are snapped to a multiple of 32
+// (video VAE requirement). Falls back to the configured dims if the image
+// can't be measured.
+SB._videoDimsFromImage = function (imgUrl, targetW, targetH) {
+    targetW = targetW || 1080;
+    targetH = targetH || 1920;
+    return new Promise(function (resolve) {
+        var fallback = { width: targetW, height: targetH };
+        if (!imgUrl) { resolve(fallback); return; }
+        var img = new Image();
+        img.onload = function () {
+            var nw = img.naturalWidth, nh = img.naturalHeight;
+            if (!nw || !nh) { resolve(fallback); return; }
+            var ar = nw / nh;
+            // Treat the configured dims as a max long-edge / short-edge box,
+            // independent of the config's own orientation.
+            var maxLong = Math.max(targetW, targetH);
+            var maxShort = Math.min(targetW, targetH);
+            var w, h;
+            if (ar >= 1) {
+                // Landscape or square: width is the long edge
+                w = maxLong; h = w / ar;
+                if (h > maxShort) { h = maxShort; w = h * ar; }
+            } else {
+                // Portrait: height is the long edge
+                h = maxLong; w = h * ar;
+                if (w > maxShort) { w = maxShort; h = w / ar; }
+            }
+            function snap32(v) { return Math.max(32, Math.round(v / 32) * 32); }
+            resolve({ width: snap32(w), height: snap32(h) });
+        };
+        img.onerror = function () { resolve(fallback); };
+        try { img.src = SB.resolveImageUrl(imgUrl); }
+        catch (e) { img.src = imgUrl; }
+    });
+};
+
 // ---- Step 2: Generate video with the accepted prompt ----
 
 SB._generateShotVideo = async function (shotIdx, overlay, promptText) {
@@ -287,6 +347,10 @@ SB._generateShotVideo = async function (shotIdx, overlay, promptText) {
         console.log("[panels/video] Starting video generation for shot", shotIdx);
         console.log("[panels/video] POST /api/video/single", { image: imgForVideo, prompt: promptText.substring(0, 80) });
 
+        // Match the video's aspect ratio to the source image
+        var dims = await SB._videoDimsFromImage(imgForVideo, vs.vidWidth, vs.vidHeight);
+        if (statusEl) statusEl.textContent = "Queuing video... " + dims.width + "×" + dims.height;
+
         var res = await fetch(apiBase + "/api/video/single", {
             method: "POST",
             headers: SB.comfyHeaders(),
@@ -294,8 +358,8 @@ SB._generateShotVideo = async function (shotIdx, overlay, promptText) {
                 image_url: imgForVideo,
                 positive_prompt: promptText,
                 seed: (vs.vidSeed && vs.vidSeed > 0) ? vs.vidSeed : SB._randomSeed(),
-                width: vs.vidWidth,
-                height: vs.vidHeight,
+                width: dims.width,
+                height: dims.height,
                 length: vs.vidLength,
                 cfg: vs.vidCfg,
                 frame_rate: vs.vidFrameRate,
@@ -340,7 +404,7 @@ SB._generateShotVideo = async function (shotIdx, overlay, promptText) {
                     pc.innerHTML = '<img id="shotVideoPreviewImg" alt="Preview" style="width:100%;height:100%;object-fit:contain;" />';
                     pvEl = pc.querySelector("#shotVideoPreviewImg");
                 }
-                _previewAnimator = new SB.PreviewAnimator(pvEl, { fps: 12, maxFrames: 60 });
+                _previewAnimator = new SB.PreviewAnimator(pvEl, { fps: 12 });
                 // Restore collected frames
                 _previewAnimator._frames = oldFrames;
                 if (oldFrames.length >= 1) pvEl.src = oldFrames[oldFrames.length - 1];
@@ -355,7 +419,7 @@ SB._generateShotVideo = async function (shotIdx, overlay, promptText) {
                 pc.innerHTML = '<img id="shotVideoPreviewImg" alt="Preview" style="width:100%;height:100%;object-fit:contain;" />';
                 pvEl = pc.querySelector("#shotVideoPreviewImg");
             }
-            _previewAnimator = new SB.PreviewAnimator(pvEl, { fps: 12, maxFrames: 60 });
+            _previewAnimator = new SB.PreviewAnimator(pvEl, { fps: 12 });
             return _previewAnimator;
         }
 
@@ -583,6 +647,9 @@ SB._generateTransitionVideo = async function (fromIdx, toIdx, panel) {
 
     try {
         console.log("[panels/transition] Starting transition video", fromIdx, "→", toIdx);
+        // Match the video's aspect ratio to the start image
+        var dims = await SB._videoDimsFromImage(SB._bestImage(shotA), vs.vidWidth, vs.vidHeight);
+        if (statusEl) statusEl.textContent = "Queuing " + dims.width + "×" + dims.height + "...";
         var res = await fetch(apiBase + "/api/video/transition", {
             method: "POST",
             headers: SB.comfyHeaders(),
@@ -591,8 +658,8 @@ SB._generateTransitionVideo = async function (fromIdx, toIdx, panel) {
                 end_image_url: SB._bestImage(shotB),
                 positive_prompt: transitionPrompt,
                 seed: (vs.vidSeed && vs.vidSeed > 0) ? vs.vidSeed : SB._randomSeed(),
-                width: vs.vidWidth,
-                height: vs.vidHeight,
+                width: dims.width,
+                height: dims.height,
                 length: vs.vidLength,
                 steps: vs.vidSteps,
                 cfg: vs.vidCfg,
@@ -615,7 +682,7 @@ SB._generateTransitionVideo = async function (fromIdx, toIdx, panel) {
             if (!previewArea || !previewArea.isConnected) return null;
             previewArea.style.display = "";
             if (!previewImg || !previewImg.isConnected || previewImg.tagName !== "IMG") return null;
-            _transAnimator = new SB.PreviewAnimator(previewImg, { fps: 12, maxFrames: 60 });
+            _transAnimator = new SB.PreviewAnimator(previewImg, { fps: 12 });
             return _transAnimator;
         }
 

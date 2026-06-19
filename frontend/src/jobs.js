@@ -98,6 +98,31 @@ SB.jobs = (function () {
 
         _jobs[job.id] = job;
 
+        // Carry the active-gen label/source onto the job so the mini-preview can
+        // be rebuilt for ANY job type on a page-refresh resume (see _restore).
+        // Every gen path sets SB._activeEntityGen (via _startGenTracking or
+        // directly) right before starting the job.
+        if (SB._activeEntityGen) {
+            var _g = SB._activeEntityGen;
+            if (_g.label && !job.meta._genLabel) job.meta._genLabel = _g.label;
+            if (_g.source && !job.meta._genSource) job.meta._genSource = _g.source;
+            if (!_g.jobId) _g.jobId = job.id;
+            // Persist the FULL navigation context so the mini-preview can not only
+            // reappear but navigate back to the right view after a page refresh.
+            // Built from the in-memory gen object (which carries entityId/shotIdx
+            // even when the job itself wasn't given them — e.g. showcase video,
+            // char-views, ref-sheet) plus the live inline-view mode.
+            if (!job.meta._returnTo) {
+                job.meta._returnTo = {
+                    entityId:   _g.entityId != null ? _g.entityId : (job.entityId || null),
+                    entityType: _g.type || job.entityType || null,
+                    shotIdx:    _g.shotIdx != null ? _g.shotIdx : (job.shotIdx != null ? job.shotIdx : null),
+                    source:     _g.source || null,
+                    charRefMode: SB._charRefMode || null,
+                };
+            }
+        }
+
         // Backward compat: sync to SB.activeJobs
         var legacyKey = _legacyKey(job);
         if (legacyKey) SB.activeJobs[legacyKey] = job;
@@ -143,7 +168,11 @@ SB.jobs = (function () {
             },
         });
 
-        // Safety timeout
+        // Safety timeout — last-resort cleanup for a job that never reports back.
+        // Very generous (3 h) because heavy video passes (e.g. the showcase
+        // upscale pass) can run ~450s/step with model swaps + RIFE between chunks,
+        // totalling well over an hour. Untracking too early kills the live
+        // preview/progress, which is also what the idle-based waiters rely on.
         setTimeout(function () {
             if (_jobs[job.id] && !job.completedAt) {
                 SB.comfyWs.untrack(job.promptId);
@@ -153,7 +182,7 @@ SB.jobs = (function () {
                 if (job._cbs.onError) try { job._cbs.onError(job); } catch (e) {}
                 _cleanup(job);
             }
-        }, 15 * 60 * 1000);
+        }, 3 * 60 * 60 * 1000);
 
         return job.id;
     }
@@ -288,6 +317,128 @@ SB.jobs = (function () {
         } catch (e) {}
     }
 
+    /**
+     * Save the result of a RESTORED job (one re-tracked after a page refresh)
+     * into the right place — shot media, entity gallery, etc. Extracted from the
+     * restore "complete" listener so each job type's save path is unit-testable.
+     */
+    function _applyRestoredResult(job, result) {
+        // ── Shot-level jobs ──
+        if (job.shotIdx != null && job.shotIdx >= 0) {
+            var shot = SB.state.storyboardShots[job.shotIdx];
+            if (!shot) return;
+
+            if (job.type === "video" || job.type === "transition" ||
+                job.type === "wan_svi" || job.type === "ltx_chain") {
+                var videoUrl = result.videoUrl;
+                if (videoUrl) {
+                    var step = shot._viewStep || 1;
+                    var stepEntry = SB._mediaStep(shot, step);
+                    stepEntry.videoUrl = videoUrl;
+                    SB.saveStoryboardShots(SB.state.storyboardShots);
+                    var stepImg = stepEntry.imageUrl || SB._currentStepImage(shot);
+                    if (stepImg) SB.assets.addVideo(stepImg, videoUrl, "");
+                }
+            } else if (job.type === "image") {
+                var outs = result.outputs || [];
+                if (outs.length) {
+                    var refineStep = job.meta && job.meta._refine;
+                    if (refineStep) {
+                        // Refine step 2/3 — set just that step's image (preserving
+                        // its video/edits), mirroring the live onStepComplete; do
+                        // NOT clobber step 1.
+                        var rEntry = SB._mediaStep(shot, refineStep);
+                        rEntry.imageUrl = outs[0];
+                        shot._viewStep = refineStep;
+                    } else {
+                        SB._ensureMedia(shot);
+                        shot.media["1"] = { imageUrl: outs[0], videoUrl: null, edits: [] };
+                        shot._viewStep = 1;
+                    }
+                    SB.saveStoryboardShots(SB.state.storyboardShots);
+                }
+            } else if (job.type.indexOf("edit") === 0 ||
+                       job.type === "sam_segment" || job.type === "bg_remove") {
+                // Shot edits — save through the same path the live edit handlers
+                // use when their overlay has closed (the overlay is always gone
+                // after a refresh), so the restored result lands in the step's
+                // edits array + asset registry.
+                if (result.editUrl && SB._autoSaveEditResult) {
+                    var editType = job.type.indexOf("edit_") === 0
+                        ? job.type.slice("edit_".length) : job.type;
+                    SB._autoSaveEditResult(result.editUrl, job.shotIdx, editType,
+                        (job.meta && job.meta.editPrompt) || "");
+                }
+            }
+            SB.renderStoryboardPreview();
+            return;
+        }
+
+        // ── Entity-level jobs (quick-gen image, entity edits) ──
+        // (Ref-sheet / per-cell view / showcase jobs carry their own
+        // resume records and save through those paths.)
+        if (job.entityId && job.entityType) {
+            var t = job.entityType;
+            var ent = (SB.loadEntities(t) || []).find(function (e) { return e.id === job.entityId; });
+            if (job.type === "image") {
+                var imgOuts = result.outputs || [];
+                if (imgOuts.length) {
+                    // Refine step 2/3 lands in its own step; an initial quick-gen
+                    // image lands in step 1.
+                    var eStep = (job.meta && job.meta._refine) ? job.meta._refine : 1;
+                    var singular = { styles: "style", characters: "character", locations: "location", actions: "action" }[t];
+                    var sourceEntity = {};
+                    if (singular) sourceEntity[singular] = ent ? { id: ent.id, name: ent.name, tag: ent.tag } : { id: job.entityId };
+                    imgOuts.forEach(function (url) {
+                        SB.assets.add({ url: url, type: "image", sourceEntity: sourceEntity, params: { _step: eStep, _restored: true } });
+                    });
+                    var key = SB.entityKey(t, job.entityId);
+                    if (!SB.lastStepOutputs[key]) SB.lastStepOutputs[key] = {};
+                    SB.lastStepOutputs[key][String(eStep)] = imgOuts;
+                }
+            } else if (job.meta && job.meta._apose) {
+                // A-Pose — save as an apose asset + into the character's
+                // media.aposes, mirroring the live A-Pose completion handler
+                // (a generic addEdit would mis-file it as an instruct edit).
+                var aposeUrl = result.editUrl || (result.outputs && result.outputs.length ? result.outputs[0] : null);
+                if (aposeUrl) {
+                    var srcUrl = (job.meta && job.meta.sourceUrl) || null;
+                    var charList = SB.loadEntities("characters") || [];
+                    var charEntity = charList.find(function (e) { return e.id === job.entityId; });
+                    if (charEntity && SB._ensureEntityMedia) {
+                        var media = SB._ensureEntityMedia(charEntity);
+                        media.aposes.push({
+                            url: aposeUrl, sourceUrl: srcUrl,
+                            prompt: (job.meta && job.meta.editPrompt) || "", createdAt: Date.now(),
+                        });
+                        media.activeAPoseIdx = media.aposes.length - 1;
+                        SB.saveEntities("characters", charList);
+                    }
+                    SB.assets.add({
+                        url: aposeUrl, type: "apose", renderMode: "sprite", parentUrl: srcUrl,
+                        sourceEntity: {
+                            style: null, action: null, location: null,
+                            character: charEntity
+                                ? { id: charEntity.id, name: charEntity.name, tag: charEntity.tag }
+                                : { id: job.entityId },
+                        },
+                        expression: "default",
+                    });
+                }
+            } else if (job.type.indexOf("edit") === 0 && result.editUrl) {
+                var src = job.meta && job.meta.sourceUrl;
+                if (src) SB.assets.addEdit(src, result.editUrl, job.type.replace("edit_", ""), (job.meta && job.meta.editPrompt) || "");
+            }
+            if (SB._activeEntityGen && SB._activeEntityGen.jobId === job.id) SB._activeEntityGen = null;
+            try {
+                if (SB.renderEntityGallery) SB.renderEntityGallery(t, job.entityId);
+                if (SB.state.activeEntity && SB.state.activeEntity[t] === job.entityId && SB.renderEntityPreview) {
+                    SB.renderEntityPreview(t, SB.getPreviewTitleForType(t));
+                }
+            } catch (e) { console.warn("[jobs] entity restore-save error:", e); }
+        }
+    }
+
     function _restore() {
         try {
             var raw = SB.db.get("bw_active_jobs");
@@ -307,7 +458,34 @@ SB.jobs = (function () {
             // Re-attach WebSocket tracking for in-flight jobs after page reload.
             // Use setTimeout so the WS connection and other modules are initialized.
             if (toRetrack.length) {
+                // Restore the live mini-preview for the most recent in-flight job
+                // of ANY type (quick-gen, shots, char-views, showcase, edits…),
+                // rebuilding the gen-tracking context from the persisted job.
+                var miniJob = null;
+                toRetrack.forEach(function (j) {
+                    if (!miniJob || (j.createdAt || 0) > (miniJob.createdAt || 0)) miniJob = j;
+                });
+                if (miniJob) {
+                    // Prefer the persisted navigation descriptor (stamped in
+                    // start()); fall back to the raw job fields for older records.
+                    var rt = (miniJob.meta && miniJob.meta._returnTo) || null;
+                    SB._activeEntityGen = {
+                        type: (rt && rt.entityType) || miniJob.entityType || miniJob.type,
+                        entityId: (rt && rt.entityId) || miniJob.entityId || null,
+                        shotIdx: (rt && rt.shotIdx != null) ? rt.shotIdx
+                            : (miniJob.shotIdx != null ? miniJob.shotIdx : null),
+                        source: (rt && rt.source) || (miniJob.meta && miniJob.meta._genSource) ||
+                            (miniJob.shotIdx != null && miniJob.shotIdx >= 0 ? "shot" : "entity"),
+                        label: (miniJob.meta && miniJob.meta._genLabel) || null,
+                        jobId: miniJob.id,
+                        percent: miniJob.percent || 0,
+                        previewUrl: miniJob.previewUrl || null,
+                        returnTo: rt,
+                    };
+                }
+
                 setTimeout(function () {
+                    if (SB._activeEntityGen && SB._showMiniPreview) { try { SB._showMiniPreview(); } catch (e) {} }
                     toRetrack.forEach(function (job) {
                         if (!_jobs[job.id]) return; // already cleaned up
                         console.log("[jobs] Re-tracking restored job:", job.id, job.type, "promptId:", job.promptId);
@@ -317,12 +495,28 @@ SB.jobs = (function () {
                                 job.percent = info.percent || 0;
                                 job.status = info.totalSteps ? ("Step " + info.step + "/" + info.totalSteps) : (info.percent + "%");
                                 _emit("progress", job, info);
+                                if (SB._activeEntityGen && SB._activeEntityGen.jobId === job.id) {
+                                    SB._activeEntityGen.percent = job.percent;
+                                    try { SB._updateMiniPreviewProgress(job.percent); } catch (e) {}
+                                }
                                 _save();
                             },
                             onPreview: function (data) {
                                 if (data && data.url) {
                                     job.previewUrl = data.url;
                                     _emit("preview", job, data);
+                                    if (SB._activeEntityGen && SB._activeEntityGen.jobId === job.id) {
+                                        SB._activeEntityGen.previewUrl = data.url;
+                                        // Showcase passes own their preview rendering (inline +
+                                        // mini) via resumeActive; don't double-feed the mini here.
+                                        if (!(job.meta && job.meta._showcase)) {
+                                            // Video jobs stream many frames — loop them (animator)
+                                            // instead of showing a single static frame.
+                                            var _vid = (job.type === "video" || job.type === "transition" ||
+                                                        job.type === "wan_svi" || job.type === "ltx_chain");
+                                            try { SB._updateMiniPreviewImage(data.url, _vid); } catch (e) {}
+                                        }
+                                    }
                                 }
                             },
                             onComplete: function () {
@@ -338,36 +532,11 @@ SB.jobs = (function () {
                     });
                 }, 500);
 
-                // Listen for completion of restored jobs to save results generically
+                // Listen for completion of restored jobs to save results generically.
                 on("complete", function (job, result) {
                     if (!job._restored) return;
                     console.log("[jobs] Restored job completed:", job.id, job.type, result);
-
-                    if (job.shotIdx != null) {
-                        var shot = SB.state.storyboardShots[job.shotIdx];
-                        if (!shot) return;
-
-                        if (job.type === "video" || job.type === "transition") {
-                            var videoUrl = result.videoUrl;
-                            if (videoUrl) {
-                                var step = shot._viewStep || 1;
-                                var stepEntry = SB._mediaStep(shot, step);
-                                stepEntry.videoUrl = videoUrl;
-                                SB.saveStoryboardShots(SB.state.storyboardShots);
-                                var stepImg = stepEntry.imageUrl || SB._currentStepImage(shot);
-                                if (stepImg) SB.assets.addVideo(stepImg, videoUrl, "");
-                            }
-                        } else if (job.type === "image") {
-                            var outs = result.outputs || [];
-                            if (outs.length) {
-                                SB._ensureMedia(shot);
-                                shot.media["1"] = { imageUrl: outs[0], videoUrl: null, edits: [] };
-                                shot._viewStep = 1;
-                                SB.saveStoryboardShots(SB.state.storyboardShots);
-                            }
-                        }
-                        SB.renderStoryboardPreview();
-                    }
+                    _applyRestoredResult(job, result);
                 });
             }
         } catch (e) { console.warn("[jobs] restore error:", e); }
@@ -445,16 +614,21 @@ SB.jobs = (function () {
     }
 
     // ---- Init ----
-    _restore();
+    // NOTE: Do NOT call _restore() here. This IIFE runs at script-load time,
+    // before SB.db.init() has populated the cache from IndexedDB, so the read
+    // would always return null and in-flight jobs would be lost on refresh.
+    // main.js calls SB.jobs.restore() after SB.db.init() resolves instead.
 
     return {
         start: start,
         cancel: cancel,
         on: on,
+        restore: _restore,
         getAll: getAll,
         getActive: getActive,
         getById: getById,
         getForShot: getForShot,
         getForEntity: getForEntity,
+        _applyRestoredResult: _applyRestoredResult,   // exposed for tests
     };
 })();

@@ -559,7 +559,7 @@ function _startWanSviGeneration(panel, board) {
             pc.innerHTML = '<img id="wanChainPreviewImg" alt="Preview" style="max-width:100%;max-height:200px;object-fit:contain;border-radius:0.4rem;" />';
             pvEl = pc.querySelector("#wanChainPreviewImg");
         }
-        _sviAnimator = new SB.PreviewAnimator(pvEl, { fps: 12, maxFrames: 60 });
+        _sviAnimator = new SB.PreviewAnimator(pvEl, { fps: 12 });
         return _sviAnimator;
     }
 
@@ -821,7 +821,7 @@ function _startLtxChainGeneration(panel, board) {
                 pc.innerHTML = '<img id="wanChainPreviewImg" alt="Preview" style="max-width:100%;max-height:200px;object-fit:contain;border-radius:0.4rem;" />';
                 pvEl = pc.querySelector("#wanChainPreviewImg");
             }
-            _ltxAnimator = new SB.PreviewAnimator(pvEl, { fps: 12, maxFrames: 60 });
+            _ltxAnimator = new SB.PreviewAnimator(pvEl, { fps: 12 });
             return _ltxAnimator;
         }
 

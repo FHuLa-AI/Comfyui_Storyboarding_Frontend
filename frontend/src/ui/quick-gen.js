@@ -13,8 +13,12 @@ SB._activeEntityGen = null;
  * Thin wrapper around the shared _buildGenParams in gen-helpers.js.
  * Returns { params, meta } or null on error.
  */
+// Quick-gen orientation (in-memory, cycled by the toggle near the quick button).
+SB._quickGenOrientation = SB._quickGenOrientation || "portrait";
+SB._orientGlyph = function (o) { return o === "landscape" ? "▭" : o === "square" ? "▢" : "▯"; };
+
 SB._buildQuickParams = function (type, entity) {
-    return SB._buildGenParams({ type: type, entity: entity });
+    return SB._buildGenParams({ type: type, entity: entity, orientation: SB._quickGenOrientation || "portrait" });
 };
 
 // ---- Quick image generation with inline live preview ----
@@ -114,6 +118,10 @@ SB.generateQuickImageForEntity = async function (type, entityId, buttonEl) {
                             params: Object.assign({}, storedParams, { _step: 1 }),
                         });
                     });
+                    // Clear active-gen BEFORE refreshing the preview, otherwise
+                    // renderEntityPreview still sees a live generation and re-draws
+                    // the frozen "Generating" inline preview instead of the result.
+                    SB._activeEntityGen = null;
                     if (SB.state.activeEntity && SB.state.activeEntity[type] === entityId) {
                         // Lightweight refresh: update card thumbnails + preview
                         // WITHOUT rebuilding the entire editor (which destroys
@@ -338,6 +346,7 @@ SB.generateEntityStepChain = async function (type, entityId, targetStep, buttonE
             targetStep: targetStep,
             params: genParams,
             steps: stepOutputs,
+            entityId: entityId, entityType: type,   // resume-save target on refresh
             step2PromptId: genParams._step2_prompt_id || null,
             onProgress: function (stepLabel, pct) {
                 try {
@@ -520,6 +529,8 @@ SB._showMiniPreview = function () {
 };
 
 SB._hideMiniPreview = function () {
+    // Drop any preserved navigation target — the overlay is going away.
+    SB._lastGenNav = null;
     // Clean up frame animator
     if (SB._miniPreviewAnimator) {
         SB._miniPreviewAnimator.destroy();
@@ -527,10 +538,8 @@ SB._hideMiniPreview = function () {
     }
     var el = document.getElementById("miniPreviewOverlay");
     if (el) {
-        var img = el.querySelector("#miniPreviewImg");
-        if (img && img.src && img.src.startsWith("blob:")) {
-            URL.revokeObjectURL(img.src);
-        }
+        // Don't revoke the frame blob — the inline panel preview may still be
+        // showing the same URL; revoking it would break that view.
         el.remove();
     }
 };
@@ -540,22 +549,65 @@ SB._hideMiniPreview = function () {
  * Entity generations → switch to entity panel. Shot edits → open shot detail.
  */
 SB._miniPreviewNavigate = function () {
-    var g = SB._activeEntityGen;
+    // Fall back to the last gen's target when the gen state has been cleared
+    // (the overlay can outlive _activeEntityGen — see _endGenTracking).
+    var g = SB._activeEntityGen || SB._lastGenNav;
     if (!g) { SB._hideMiniPreview(); return; }
 
-    if (g.source === "shot" && g.shotIdx != null) {
-        // Shot-level edit — navigate to storyboard and open shot detail
+    // Drive navigation off the persisted returnTo descriptor when present (it
+    // survives a page refresh); fall back to the live gen fields otherwise.
+    var rt = g.returnTo || null;
+    var source     = (rt && rt.source) || g.source;
+    var shotIdx    = (rt && rt.shotIdx != null) ? rt.shotIdx : g.shotIdx;
+    var entityId   = (rt && rt.entityId) || g.entityId;
+    var entityType = (rt && rt.entityType) || g.type;
+    var charRefMode = rt ? rt.charRefMode : null;
+
+    if (source === "shot" && shotIdx != null && shotIdx >= 0) {
+        // Shot-level generation/edit — navigate to storyboard and open shot detail
         SB._hideMiniPreview();
         SB.setActiveFeature("storyboard");
-        SB._showShotDetail(g.shotIdx);
-    } else if (g.entityId && g.type && g.type !== "job") {
-        // Entity-level generation — switch to entity panel
-        SB.state.activeEntity[g.type] = g.entityId;
-        SB.setActiveFeature(g.type);
-    } else {
-        // Unknown source — just dismiss
-        SB._hideMiniPreview();
+        SB._showShotDetail(shotIdx);
+        return;
     }
+
+    if (entityId && entityType && entityType !== "job") {
+        // Entity-level generation — switch to the entity panel.
+        if (SB.state && SB.state.activeEntity) SB.state.activeEntity[entityType] = entityId;
+
+        if (entityType === "characters") {
+            // Restore the inline view that was active when the gen started so the
+            // click returns to it (showcase / char-views / ref-sheet) instead of
+            // the default A-Pose panel.
+            if (!charRefMode && SB._showcaseSession && SB._showcaseSession.entityId === entityId) {
+                charRefMode = "showcase";
+            }
+            if (charRefMode) {
+                SB._charRefMode = charRefMode;
+                // Prevent entity-panels from resetting _charRefMode when the
+                // panel renders for a "different" last-entity after a refresh.
+                SB._charRefLastEntityId = entityId;
+            }
+        }
+
+        SB.setActiveFeature(entityType);
+
+        // The showcase view's render() bails on a null session (lost on refresh);
+        // open() reconstructs it from the persisted bw_showcase_* record.
+        if (charRefMode === "showcase" && SB.showcaseUI && SB.showcaseUI.open) {
+            try {
+                var ent = SB.loadEntities("characters").find(function (e) { return e.id === entityId; });
+                if (ent) SB.showcaseUI.open(ent);
+            } catch (e) {}
+        }
+        // We've navigated to the target view; dismiss the floating overlay so the
+        // inline preview takes over (syncMiniPreview re-shows it if still needed).
+        SB._hideMiniPreview();
+        return;
+    }
+
+    // Unknown source — just dismiss
+    SB._hideMiniPreview();
 };
 
 /**
@@ -615,14 +667,12 @@ SB._updateMiniPreviewImage = function (objectUrl, useAnimator) {
         if (!SB._miniPreviewAnimator || SB._miniPreviewAnimator._img !== img) {
             // New img element — create fresh animator
             if (SB._miniPreviewAnimator) SB._miniPreviewAnimator.destroy();
-            SB._miniPreviewAnimator = new SB.PreviewAnimator(img, { fps: 12, maxFrames: 60 });
+            SB._miniPreviewAnimator = new SB.PreviewAnimator(img, { fps: 12 });
         }
         SB._miniPreviewAnimator.addFrame(objectUrl);
     } else {
-        // Image previews: simple replacement (no accumulation across generations)
-        if (img.src && img.src.startsWith("blob:")) {
-            URL.revokeObjectURL(img.src);
-        }
+        // Image previews: simple replacement. Don't revoke the previous blob —
+        // it may be shared with the inline panel preview (would break it).
         img.src = objectUrl;
     }
 };
@@ -661,6 +711,10 @@ SB._startGenTracking = function (label, opts) {
  * Finish tracking a generation — marks mini-preview done and clears state.
  */
 SB._endGenTracking = function () {
+    // Preserve the navigation target so clicking the "done" mini-preview still
+    // returns to the right view after the gen state is cleared (e.g. between/
+    // after showcase passes, where _endGenTracking runs but the overlay stays).
+    if (SB._activeEntityGen) SB._lastGenNav = SB._activeEntityGen;
     SB._activeEntityGen = null;
     SB._completeMiniPreview();
 };

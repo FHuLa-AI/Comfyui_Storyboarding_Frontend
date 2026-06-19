@@ -137,8 +137,8 @@ SB.renderEntityGallery = function (type, entityId) {
         var bookBadge = derivCount > 0
             ? '<span class="thumb-book-badge" title="' + editCount + ' edit(s), ' + videoCount + ' video(s)">' + derivCount + '</span>'
             : '';
-        return '<div class="thumb' + (derivCount > 0 ? ' thumb--book' : '') + '" data-gallery-idx="' + idx + '">' +
-            '<img src="' + SB.resolveThumbUrl(displayUrl) + '" alt="preview" loading="lazy">' +
+        return '<div class="thumb' + (derivCount > 0 ? ' thumb--book' : '') + '" data-gallery-idx="' + idx + '" draggable="true">' +
+            '<img src="' + SB.resolveThumbUrl(displayUrl) + '" alt="preview" loading="lazy" draggable="false">' +
             stepBadge + bookBadge +
             '</div>';
     }).join("");
@@ -159,6 +159,16 @@ SB.renderEntityGallery = function (type, entityId) {
             var idx = parseInt(thumb.dataset.galleryIdx, 10);
             var item = items[idx];
             if (item) SB._showImageDetail(item, items, idx);
+        });
+        // Draggable onto character-views / ref-sheet cells (carries the book URL).
+        thumb.addEventListener("dragstart", function (ev) {
+            var idx = parseInt(thumb.dataset.galleryIdx, 10);
+            var item = items[idx];
+            if (item && item.url) {
+                ev.dataTransfer.setData("application/x-sb-book", item.url);
+                ev.dataTransfer.setData("text/plain", item.url);
+                ev.dataTransfer.effectAllowed = "copy";
+            }
         });
     });
 

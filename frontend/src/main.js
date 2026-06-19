@@ -69,8 +69,8 @@ SB.setActiveFeature = function (featureId) {
 SB.renderFeaturePanels = function (featureId) {
     // Hide A-Pose panel when leaving characters view
     if (featureId !== "characters") {
-        var ap = SB.$("#aposePanel");
-        if (ap) { ap.classList.remove("apose-panel--visible"); ap.innerHTML = ""; }
+        var ap = SB.$("#charRefPanel");
+        if (ap) { ap.classList.remove("char-ref-panel--visible"); ap.innerHTML = ""; }
     }
 
     // Show mini-preview if a generation is running and we're navigating away
@@ -78,6 +78,11 @@ SB.renderFeaturePanels = function (featureId) {
     var isEntityPanel = ["styles", "characters", "locations", "actions"].indexOf(featureId) >= 0;
     if (gen && !isEntityPanel) {
         SB._showMiniPreview();
+    }
+    // Showcase runs keep a preview visible everywhere (inline on its panel,
+    // floating mini-preview otherwise) — sync after the feature switch renders.
+    if (SB.showcaseUI && SB.showcaseUI.syncMiniPreview) {
+        setTimeout(function () { SB.showcaseUI.syncMiniPreview(); }, 0);
     }
 
     switch (featureId) {
@@ -159,6 +164,21 @@ document.addEventListener("DOMContentLoaded", function () {
     SB.db.init().then(function () {
         // Bootstrap state from IndexedDB
         SB._initState();
+
+        // Re-attach tracking for any jobs that were in flight before a refresh.
+        // Must run after SB.db.init() (cache warm) and SB._initState() (state ready).
+        if (SB.jobs && SB.jobs.restore) SB.jobs.restore();
+
+        // Reconnect the showcase view to an in-flight pass (so a refresh mid-pass-2
+        // resumes the live preview, not just the pass-1 review). Must run after
+        // SB.jobs.restore() so the job is already re-tracked.
+        if (SB.showcaseUI && SB.showcaseUI.resumeActive) SB.showcaseUI.resumeActive();
+
+        // Resume any multi-step reference-sheet sessions interrupted by a refresh.
+        if (SB._resumeRefSheets) SB._resumeRefSheets();
+
+        // Resume any per-cell Ref/Views jobs that were in flight before a refresh.
+        if (SB._resumeViewJobs) SB._resumeViewJobs();
 
         // Render navigation dock
         SB.renderNav();

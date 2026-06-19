@@ -93,15 +93,6 @@ SB.handleEntityFormSubmit = function (event) {
     const checkpoint = (type === "styles" && el.checkpoint) ? el.checkpoint.value.trim() : "";
     const modelArch = (type === "styles" && el.modelArch) ? el.modelArch.value : "illustrious";
 
-    // Collect variants
-    const variantRows = Array.from(form.querySelectorAll(".variant-row"));
-    const variants = variantRows.map(row => {
-        const tag = (row.querySelector('[data-role="variant-tag"]') || {}).value || "";
-        const desc1 = (row.querySelector('[data-role="variant-desc"]') || {}).value || "";
-        if (!tag.trim()) return null;
-        return { tag: tag.trim(), desc1: desc1.trim() };
-    }).filter(Boolean);
-
     const parentId = (el.parentId ? el.parentId.value : "").trim() || null;
 
     // Parse childTags from comma-separated input
@@ -120,13 +111,14 @@ SB.handleEntityFormSubmit = function (event) {
         modelArch,
         imageLoras,
         wanLoras,
-        variants,
         parentId,
         childTags,
     };
-    // Characters-only: A-Pose prompt override
-    if (type === "characters" && el.aPosePrompt) {
-        fields.aPosePrompt = el.aPosePrompt.value.trim();
+    // Non-style entities: collect the per-arch profile editor + canonical field.
+    if (type !== "styles") {
+        fields.canonical = (el.canonical ? el.canonical.value.trim() : "");
+        const collected = SB._collectProfilesFromForm(form);
+        if (collected) fields.profiles = collected;
     }
     if (!fields.name || !fields.tag) return;
 
@@ -135,9 +127,19 @@ SB.handleEntityFormSubmit = function (event) {
     const existingIdx = existingId ? list.findIndex(e => e.id === existingId) : -1;
 
     let entityId;
+    // Styles: the flat form is the source of truth → sync flat into the single
+    // default profile. Other types: the per-arch profile editor is the source of
+    // truth → mirror the default profile back into the flat fields for legacy
+    // read-through.
+    function _syncEntity(ent) {
+        if (type === "styles") SB._syncDefaultProfileFromFlat(ent, type);
+        else SB._syncFlatFromDefaultProfile(ent);
+    }
+
     if (existingIdx >= 0) {
         // Update existing entity — preserve id, createdAt, and gallery data
         Object.assign(list[existingIdx], fields, { updatedAt: Date.now() });
+        _syncEntity(list[existingIdx]);
         SB.saveEntities(type, list);
         entityId = existingId;
     } else {
@@ -147,6 +149,7 @@ SB.handleEntityFormSubmit = function (event) {
             ...fields,
             createdAt: Date.now(),
         };
+        _syncEntity(newEntity);
         list.push(newEntity);
         SB.saveEntities(type, list);
         entityId = newEntity.id;
@@ -175,13 +178,9 @@ SB.handleStoryboardSubmit = function (event) {
         id: `shot_${Date.now().toString(36)}`,
         label: form.shotLabel.value.trim() || `Shot ${SB.state.storyboardShots.length + 1}`,
         styleId: form.styleId.value || null,
-        styleVariant: (form.styleIdVariant ? form.styleIdVariant.value : "") || "",
         characterId: form.characterId.value || null,
-        characterVariant: (form.characterIdVariant ? form.characterIdVariant.value : "") || "",
         locationId: form.locationId.value || null,
-        locationVariant: (form.locationIdVariant ? form.locationIdVariant.value : "") || "",
         actionId: form.actionId.value || null,
-        actionVariant: (form.actionIdVariant ? form.actionIdVariant.value : "") || "",
         notes: form.notes.value.trim(),
         // Ren'Py fields
         sceneLabel: (el.sceneLabel ? el.sceneLabel.value.trim() : "") || "",
@@ -190,6 +189,7 @@ SB.handleStoryboardSubmit = function (event) {
         expression: (el.expression ? el.expression.value.trim() : "") || "",
         renpyTransition: (el.renpyTransition ? el.renpyTransition.value : "") || "",
         renderMode: (el.renderMode ? el.renderMode.value : "") || "scene",
+        orientation: (el.orientation ? el.orientation.value : "") || "portrait",
         // Ancestor paths — the explicit user-chosen hierarchy for each entity type
         characterAncestors: (el.characterIdAncestors ? el.characterIdAncestors.value : "") || "",
         locationAncestors: (el.locationIdAncestors ? el.locationIdAncestors.value : "") || "",
@@ -197,17 +197,12 @@ SB.handleStoryboardSubmit = function (event) {
     };
     SB.state.storyboardShots.push(shot);
     SB.saveStoryboardShots(SB.state.storyboardShots);
-    // Preserve scene label, entity selections, variants, and ancestor paths for next shot
+    // Preserve scene label, entity selections, and ancestor paths for next shot
     var keepScene = form.elements.sceneLabel ? form.elements.sceneLabel.value : "";
     var keepStyle = form.elements.styleId ? form.elements.styleId.value : "";
     var keepChar  = form.elements.characterId ? form.elements.characterId.value : "";
     var keepLoc   = form.elements.locationId ? form.elements.locationId.value : "";
     var keepAct   = form.elements.actionId ? form.elements.actionId.value : "";
-    // Also preserve variant and ancestor selections
-    var keepStyleVar = form.elements.styleIdVariant ? form.elements.styleIdVariant.value : "";
-    var keepCharVar  = form.elements.characterIdVariant ? form.elements.characterIdVariant.value : "";
-    var keepLocVar   = form.elements.locationIdVariant ? form.elements.locationIdVariant.value : "";
-    var keepActVar   = form.elements.actionIdVariant ? form.elements.actionIdVariant.value : "";
     var keepCharAnc  = form.elements.characterIdAncestors ? form.elements.characterIdAncestors.value : "";
     var keepLocAnc   = form.elements.locationIdAncestors ? form.elements.locationIdAncestors.value : "";
     var keepActAnc   = form.elements.actionIdAncestors ? form.elements.actionIdAncestors.value : "";
@@ -217,11 +212,7 @@ SB.handleStoryboardSubmit = function (event) {
     if (form.elements.characterId) form.elements.characterId.value = keepChar;
     if (form.elements.locationId) form.elements.locationId.value = keepLoc;
     if (form.elements.actionId)  form.elements.actionId.value = keepAct;
-    // Restore variants and ancestors
-    if (form.elements.styleIdVariant)        form.elements.styleIdVariant.value = keepStyleVar;
-    if (form.elements.characterIdVariant)     form.elements.characterIdVariant.value = keepCharVar;
-    if (form.elements.locationIdVariant)      form.elements.locationIdVariant.value = keepLocVar;
-    if (form.elements.actionIdVariant)        form.elements.actionIdVariant.value = keepActVar;
+    // Restore ancestors
     if (form.elements.characterIdAncestors)  form.elements.characterIdAncestors.value = keepCharAnc;
     if (form.elements.locationIdAncestors)   form.elements.locationIdAncestors.value = keepLocAnc;
     if (form.elements.actionIdAncestors)     form.elements.actionIdAncestors.value = keepActAnc;

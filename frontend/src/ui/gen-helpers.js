@@ -123,17 +123,25 @@ SB._buildGenParams = function (opts) {
             }
         });
     } else {
-        // Auto selections (entity quick-gen context): target type = entity,
-        // other types = user's active selection or random fallback
+        // Auto selections (quick-gen): the TARGET entity drives the arch and NO
+        // active/last-viewed selection of any type (style included) influences the
+        // path. The arch is chosen at random among the target's available profile
+        // archs; every co-selected type is then a random, arch-compatible pick.
+        var qgArch = randPick(SB.quickGenArchCandidates(entity, type)) || SB.DEFAULT_ARCH;
+
         ["styles", "characters", "actions", "locations"].forEach(function (t) {
             var list = libs[t] || [];
             if (!list.length) { selected[t] = null; return; }
-            if (t === type) {
-                selected[t] = entity;
+            if (t === type) { selected[t] = entity; return; }
+
+            if (t === "styles") {
+                // Random style whose arch matches; last resort any style so a
+                // generation can still proceed.
+                var compatStyles = list.filter(function (e) { return SB.styleArch(e) === qgArch; });
+                selected.styles = randPick(compatStyles) || randPick(list);
             } else {
-                var activeId = SB.state.activeEntity[t];
-                var active = activeId ? list.find(function (e) { return e.id === activeId; }) : null;
-                selected[t] = active || randPick(list);
+                // Random arch-compatible pick; null (type omitted) if none qualify.
+                selected[t] = randPick(SB.filterEntitiesForArch(list, qgArch));
             }
         });
     }
@@ -182,10 +190,20 @@ SB._buildGenParams = function (opts) {
     }
     var explicitPath = pathParts.join("/");
 
-    // Build combined mapping
-    var combinedMapping = SB.buildCombinedMapping(libs);
-    var checkpoint = (selStyle && selStyle.checkpoint || "").trim() || s.imgCheckpoint || null;
+    // Resolve every entity's prompt + image LoRAs against the active style's
+    // base-model arch: mismatched-arch image LoRAs are hard-excluded and prompts
+    // soft-fall-back (profile -> canonical -> default). The mapping/LoRA builders
+    // then run on the resolved views unchanged. WAN LoRAs are a separate (video)
+    // axis and stay on the raw libs.
     var modelArch = (selStyle && selStyle.modelArch || "illustrious").trim();
+    var archResolved = SB.resolveLibsForArch(libs, modelArch);
+    var resolvedLibs = archResolved.libs;
+
+    // Build combined mapping
+    var combinedMapping = SB.buildCombinedMapping(resolvedLibs);
+    // Checkpoint: style's own → per-arch settings → (illustrious) global → null
+    // so the per-arch workflow's built-in loader default stands.
+    var checkpoint = SB.resolveCheckpoint(selStyle, modelArch, s);
 
     // Build meta with resolved chains
     var leafChar = resolvedChar ? resolvedChar.chain[resolvedChar.chain.length - 1] : null;
@@ -201,6 +219,9 @@ SB._buildGenParams = function (opts) {
             actions:    SB.metaChain(resolvedAct),
             locations:  SB.metaChain(resolvedLoc),
         },
+        // Per-arch readiness warnings (entities with no profile for modelArch).
+        // Surfaced in the UI in a later increment; carried here for now.
+        _archWarnings: archResolved.warnings,
     };
 
     // Build output_prefix: foldered path from entity names
@@ -218,25 +239,36 @@ SB._buildGenParams = function (opts) {
     _chainNames(resolvedAct).forEach(function (n) { folderParts.push(n); });
     var outputPrefix = folderParts.length ? folderParts.join("/") + "/img" : "img";
 
+    // Per-arch generation defaults (dimensions + base negative prompt), with the
+    // requested orientation applied (portrait default; shots/quick-gen can swap).
+    var archWidth = SB.archSetting(s, modelArch, "width") || s.imgWidth;
+    var archHeight = SB.archSetting(s, modelArch, "height") || s.imgHeight;
+    var archNegative = SB.archSetting(s, modelArch, "negative") || "";
+    var dims = SB.applyOrientation(archWidth, archHeight, opts.orientation || "portrait");
+    archWidth = dims.width; archHeight = dims.height;
+
     // Construct positive/negative prompts based on render mode
     var positivePrompt = "";
-    var negativePrompt = "";
+    var negativePrompt = archNegative;
     if (renderMode === "sprite") {
         positivePrompt = "character sprite, simple solid color background, full body, centered";
-        negativePrompt = "complex background, scenery, detailed environment";
+        negativePrompt = [archNegative, "complex background, scenery, detailed environment"].filter(Boolean).join(", ");
     }
 
     return {
         params: {
-            seed: s.imgSeed, width: s.imgWidth, height: s.imgHeight,
+            seed: s.imgSeed, width: archWidth, height: archHeight,
             mapping_styles: combinedMapping,
-            image_lora_mapping: SB.buildImageLoraMapping(libs),
+            image_lora_mapping: SB.buildImageLoraMapping(resolvedLibs),
             lora_mapping: SB.buildWanLoraMapping(libs),
             path: explicitPath,
             positive_prompt: positivePrompt,
             negative_prompt: negativePrompt,
             checkpoint: checkpoint,
             model_arch: modelArch,
+            steps: SB.archSetting(s, modelArch, "steps"),
+            cfg: SB.archSetting(s, modelArch, "cfg"),
+            sampler: SB.archSetting(s, modelArch, "sampler"),
             output_prefix: outputPrefix,
         },
         meta: meta,
@@ -288,12 +320,19 @@ SB._runRefinement = async function (opts) {
     var finishedStep = null;
 
     /** Wait for a ComfyUI job to finish via the job system. */
-    function waitForJob(clientId, promptId, stepLabel) {
+    function waitForJob(clientId, promptId, stepLabel, stepNum) {
         return new Promise(function (resolve, reject) {
             SB.jobs.start({
                 type: "image", comfyUrl: comfy,
+                // Carry the target context + step so a refresh mid-refine
+                // resume-saves the result into the CORRECT step (2/3), not step 1.
+                // Shot refines pass opts.shotIdx; entity refines pass
+                // opts.entityId/entityType.
+                shotIdx: (opts.shotIdx != null ? opts.shotIdx : null),
+                entityId: opts.entityId || null,
+                entityType: opts.entityType || null,
                 clientId: clientId, promptId: promptId,
-                meta: { refineStep: stepLabel },
+                meta: { refineStep: stepLabel, _refine: stepNum },
                 onProgress: function (job, info) {
                     if (SB._activeEntityGen) SB._activeEntityGen.percent = info.percent || 0;
                     SB._updateMiniPreviewProgress(info.percent || 0, stepLabel + " — " + (info.percent || 0) + "%");
@@ -327,7 +366,7 @@ SB._runRefinement = async function (opts) {
         var s2data = await s2res.json();
         if (!s2res.ok) throw new Error(s2data.error || "Step 2 queue failed");
 
-        var s2result = await waitForJob(s2data.client_id, s2data.prompt_id, "Step 2 (refine)");
+        var s2result = await waitForJob(s2data.client_id, s2data.prompt_id, "Step 2 (refine)", 2);
         var s2hist = s2result.histData || {};
         var s2steps = s2hist.steps || {};
 
@@ -359,7 +398,7 @@ SB._runRefinement = async function (opts) {
         var s3data = await s3res.json();
         if (!s3res.ok) throw new Error(s3data.error || "Step 3 queue failed");
 
-        var s3result = await waitForJob(s3data.client_id, s3data.prompt_id, "Step 3 (upscale)");
+        var s3result = await waitForJob(s3data.client_id, s3data.prompt_id, "Step 3 (upscale)", 3);
         var s3hist = s3result.histData || {};
         var s3steps = s3hist.steps || {};
 

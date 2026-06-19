@@ -84,6 +84,68 @@ SB._showTrainingDataPanel = function (type, entity) {
     });
 };
 
+/**
+ * Render the training-data UI INLINE into a container (the char-ref Training
+ * tab) instead of a modal. Reuses _runTrainingBatch / _exportTrainingData,
+ * which query their controls within the passed root element.
+ */
+SB._renderTrainingInline = function (container, type, entity) {
+    if (!container || !entity) return;
+    var esc = SB.escapeHtml;
+    container.innerHTML =
+        '<div style="display:flex;flex-direction:column;height:100%;min-height:0;">' +
+            '<div style="display:flex;align-items:center;gap:0.5rem;padding:0.5rem 0.6rem;">' +
+                '<span style="font-weight:600;">Training Data — ' + esc(entity.name) + '</span>' +
+            '</div>' +
+            '<div class="training-modal-body" style="flex:1;min-height:0;overflow-y:auto;padding:0 0.6rem;">' +
+                '<div class="training-field">' +
+                    '<label>Number of images</label>' +
+                    '<input type="number" id="trainingCount" value="20" min="1" max="200" class="training-input" />' +
+                '</div>' +
+                '<div class="training-field">' +
+                    '<label>Trigger word <span class="edit-hint">(prepended to all captions)</span></label>' +
+                    '<input type="text" id="trainingTrigger" value="' + esc(entity.tag || entity.name) + '" placeholder="e.g. sks_character" class="training-input" />' +
+                '</div>' +
+                '<div class="training-field">' +
+                    '<label>Variation axes</label>' +
+                    '<div class="training-axes">' +
+                        '<label><input type="checkbox" class="training-axis" data-axis="compositions" checked /> Compositions</label>' +
+                        '<label><input type="checkbox" class="training-axis" data-axis="angles" checked /> Camera Angles</label>' +
+                        '<label><input type="checkbox" class="training-axis" data-axis="styles" checked /> Styles</label>' +
+                        '<label><input type="checkbox" class="training-axis" data-axis="actions" /> Actions</label>' +
+                        '<label><input type="checkbox" class="training-axis" data-axis="locations" /> Locations</label>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="training-field">' +
+                    '<label>Fixed seed <span class="edit-hint">(leave -1 for random per image)</span></label>' +
+                    '<input type="number" id="trainingSeed" value="-1" class="training-input" />' +
+                '</div>' +
+                '<div class="training-field">' +
+                    '<label>Caption template <span class="edit-hint">(use {style}, {comp}, {angle}, {action}, {location})</span></label>' +
+                    '<input type="text" id="trainingCaption" value="{style}, {comp} composition, {angle} angle" class="training-input" placeholder="caption template" />' +
+                '</div>' +
+                '<div class="training-progress" id="trainingProgress" style="display:none;">' +
+                    '<div class="shot-video-progress-track"><div class="shot-video-progress-fill" id="trainingFill"></div></div>' +
+                    '<span id="trainingPct">0 / 0</span>' +
+                '</div>' +
+                '<div class="training-results" id="trainingResults" style="display:none;">' +
+                    '<div class="training-results-grid" id="trainingGrid"></div>' +
+                '</div>' +
+            '</div>' +
+            '<div class="training-actions" style="padding:0.5rem 0.6rem;display:flex;gap:0.4rem;flex-wrap:wrap;">' +
+                '<button class="btn btn-primary btn-small" id="trainingGenerate">' + SB.icon("play", 14) + ' Generate Batch</button>' +
+                '<button class="btn btn-ghost btn-small" id="trainingExport" disabled>' + SB.icon("download", 14) + ' Export ZIP</button>' +
+            '</div>' +
+        '</div>';
+
+    container.querySelector("#trainingGenerate").addEventListener("click", function () {
+        SB._runTrainingBatch(type, entity, container);
+    });
+    container.querySelector("#trainingExport").addEventListener("click", function () {
+        SB._exportTrainingData(entity, container);
+    });
+};
+
 SB._runTrainingBatch = async function (type, entity, modal) {
     var comfy = SB.getComfyUrl();
     var apiBase = SB.getApiBaseUrl();

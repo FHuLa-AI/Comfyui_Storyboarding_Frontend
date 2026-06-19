@@ -58,11 +58,41 @@ SB._saveSettingsFromForms = function () {
 // ---- Settings panel renderer ----
 
 /**
+ * One settings node per base-model arch (its own generation defaults).
+ * Keys are `arch_<arch>_<field>`; the generic save/load handles them and blanks
+ * fall back to SB.ARCH_SETTING_DEFAULTS via SB.archSetting.
+ */
+SB._archSettingsNodeDefs = function (s, row) {
+    var archColors = { illustrious: "#60a5fa", flux: "#f59e0b", anima: "#34d399", "z-image": "#a78bfa" };
+    return Object.keys(SB.ARCH_LABELS).map(function (arch) {
+        return {
+            id: "arch-" + arch, title: SB.ARCH_LABELS[arch] + " defaults",
+            color: archColors[arch] || "#60a5fa", icon: "image", port: "OUT", open: false,
+            body: function () {
+                var k = function (f) { return SB._archSettingKey(arch, f); };
+                var g = function (f) { return SB.archSetting(s, arch, f); };
+                return row("Checkpoint / UNET", k("checkpoint"), g("checkpoint"), { placeholder: "blank = workflow default", hint: "Model for this base architecture" }) +
+                    '<div class="settings-row--compact">' +
+                    row("Width", k("width"), g("width"), { type: "number", min: 64, step: 8 }) +
+                    row("Height", k("height"), g("height"), { type: "number", min: 64, step: 8 }) +
+                    '</div>' +
+                    '<div class="settings-row--compact">' +
+                    row("Steps", k("steps"), g("steps"), { type: "number", min: 1 }) +
+                    row("CFG", k("cfg"), g("cfg"), { type: "number", step: 0.1, min: 0 }) +
+                    '</div>' +
+                    row("Sampler", k("sampler"), g("sampler"), { placeholder: "euler" }) +
+                    row("Negative prompt", k("negative"), g("negative"), { textarea: true, hint: "Base negative for this arch (Flux / Z-Image often blank)" });
+            },
+        };
+    });
+};
+
+/**
  * Node definitions for the settings UI.
  * Each node has: id, title, color, icon, open (default), fields/content builder.
  */
 SB._settingsNodeDefs = function (s, esc, row) {
-    return [
+    var defs = [
         {
             id: "connection", title: "Connection", color: "#4ade80", icon: "wifi",
             port: "OUT", open: true, primary: true,
@@ -159,6 +189,14 @@ SB._settingsNodeDefs = function (s, esc, row) {
             },
         },
         {
+            id: "showcase", title: "Character Showcase", color: "#f472b6", icon: "video",
+            port: "IN", open: false,
+            body: function () {
+                return row("Negative prompt", "showcaseNegativePrompt", s.showcaseNegativePrompt, { textarea: true, hint: "Default negative prompt for showcase videos. Overridable per run." }) +
+                    row("LLM system prompt", "showcaseSystemPrompt", s.showcaseSystemPrompt, { textarea: true, hint: "Instructions for the vision model that fills the dynamic prompt parts (attire, actions, environment) from the contact sheet. Must ask for JSON {attire, leadAction, actions[], environment}." });
+            },
+        },
+        {
             id: "editing", title: "Image Editing", color: "#fb923c", icon: "paintbrush",
             port: "IN", open: false,
             body: function () {
@@ -244,6 +282,13 @@ SB._settingsNodeDefs = function (s, esc, row) {
             },
         },
     ];
+
+    // Insert the per-arch generation nodes right after the global Image node.
+    var archNodes = SB._archSettingsNodeDefs(s, row);
+    var imgIdx = defs.findIndex(function (n) { return n.id === "image"; });
+    if (imgIdx < 0) imgIdx = 0;
+    defs.splice.apply(defs, [imgIdx + 1, 0].concat(archNodes));
+    return defs;
 };
 
 SB.renderSettingsPanel = function () {

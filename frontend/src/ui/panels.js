@@ -159,10 +159,12 @@ SB._updateEntityForm = function (type, entityId) {
     form.elements.name.value = entity ? (entity.name || "") : "";
     form.elements.tag.value = entity ? (entity.tag || "") : "";
     if (form.elements.checkpoint) form.elements.checkpoint.value = entity ? (entity.checkpoint || "") : "";
-    form.elements.desc1.value = entity ? (entity.desc1 || "") : "";
-    form.elements.desc2.value = entity ? (entity.desc2 || "") : "";
+    if (form.elements.modelArch) form.elements.modelArch.value = entity ? (entity.modelArch || "illustrious") : "illustrious";
+    // desc1/desc2 are flat only for styles; non-styles edit them via the profile tabs.
+    if (form.elements.desc1) form.elements.desc1.value = entity ? (entity.desc1 || "") : "";
+    if (form.elements.desc2) form.elements.desc2.value = entity ? (entity.desc2 || "") : "";
+    if (form.elements.canonical) form.elements.canonical.value = entity ? (entity.canonical || "") : "";
     form.elements.notes.value = entity ? (entity.notes || "") : "";
-    if (form.elements.aPosePrompt) form.elements.aPosePrompt.value = entity ? (entity.aPosePrompt || "") : "";
     form.elements.childTags.value = (entity && entity.childTags) ? entity.childTags.join(", ") : "";
     if (form.elements.parentId) {
         form.elements.parentId.value = (entity && entity.parentId) ? entity.parentId : (SB._entityParentId[type] || "");
@@ -191,21 +193,9 @@ SB._updateEntityForm = function (type, entityId) {
     setLoraRows(form.querySelector('[data-lora-list="image"]'), entity ? entity.imageLoras : null, "image-lora-row");
     setLoraRows(form.querySelector('[data-lora-list="wan"]'), entity ? entity.wanLoras : null, "wan-lora-row");
 
-    // Update variants
-    var variantList = form.querySelector("#variantList");
-    if (variantList) {
-        var variants = (entity && entity.variants) ? entity.variants : [];
-        if (!variants.length) {
-            variantList.innerHTML = '<div class="variant-hint">No variants defined</div>';
-        } else {
-            variantList.innerHTML = variants.map(function (vr) {
-                return '<div class="variant-row">' +
-                    '<input type="text" data-role="variant-tag" placeholder="Variant tag" value="' + SB.escapeHtml(vr.tag || "") + '">' +
-                    '<input type="text" data-role="variant-desc1" placeholder="Image desc override" value="' + SB.escapeHtml(vr.desc1 || "") + '">' +
-                    '<button type="button" class="lora-remove-btn" data-action="remove-variant">&times;</button>' +
-                '</div>';
-            }).join("");
-        }
+    // Non-style entities: rebuild the per-arch profile editor for this entity.
+    if (form.querySelector("#profileEditorMount") && SB._mountProfileEditor) {
+        SB._mountProfileEditor(form, entity);
     }
 };
 

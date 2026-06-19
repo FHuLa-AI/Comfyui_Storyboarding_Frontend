@@ -100,6 +100,13 @@ SB.db = (function () {
     }
 
     /**
+     * Synchronous list of all cached keys (e.g. to scan for a key prefix).
+     */
+    function keys() {
+        return Array.from(_cache.keys());
+    }
+
+    /**
      * Synchronous cache update + async IndexedDB write.
      */
     function set(key, value) {
@@ -205,6 +212,7 @@ SB.db = (function () {
     return {
         init: init,
         get: get,
+        keys: keys,
         set: set,
         remove: remove,
     };
