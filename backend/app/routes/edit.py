@@ -156,6 +156,46 @@ def _inject_reference_images(graph: dict, ref_filenames: list[str]) -> None:
         pos_node["inputs"][image_key] = [node_id, 0]
 
 
+def _inject_camera_canvas(graph: dict, width: int, height: int) -> None:
+    """Force the camera-edit output to a target width x height (aspect).
+
+    By default the output resolution follows the pixels fed into VAEEncode
+    (node 105) — the aspect-preserving FluxKontextImageScale output (node 107)
+    — so every view inherits the source image's aspect (typically 16:9). The
+    KSampler runs at denoise=1, meaning the base latent is fully re-noised and
+    only its *shape* matters, not its content. So we add an EmptyImage of the
+    requested size and route it into VAEEncode, which makes the output exactly
+    width x height. The source preprocessor (node 107) stays wired to the text
+    encoders (112/100), so reference/likeness conditioning is unaffected.
+
+    No-op if width/height are missing or the expected VAEEncode node is absent
+    (keeps older/edited graphs working).
+    """
+    if not width or not height:
+        return
+    vae_encode = graph.get("105")
+    if not vae_encode or "inputs" not in vae_encode:
+        return
+
+    numeric_ids = [int(k) for k in graph.keys() if str(k).isdigit()]
+    next_id = (max(numeric_ids) + 1) if numeric_ids else 200
+    node_id = str(next_id)
+
+    graph[node_id] = {
+        "inputs": {
+            "width": int(width),
+            "height": int(height),
+            "batch_size": 1,
+            "color": 0,
+        },
+        "class_type": "EmptyImage",
+        "_meta": {"title": "Camera Canvas (target aspect)"},
+    }
+    # Route the sized canvas into VAEEncode so the sampled latent — and thus
+    # the decoded output — adopts the target dimensions.
+    vae_encode["inputs"]["pixels"] = [node_id, 0]
+
+
 def _resolve_seed(val) -> int:
     """Generate a random seed if the value is missing, None, or negative."""
     if val is None or (isinstance(val, (int, float)) and val < 0):
@@ -393,6 +433,14 @@ async def api_edit_camera(request: Request):
         if ref_filenames:
             _inject_reference_images(graph, ref_filenames)
 
+        # Optional: force a target output aspect (width/height) for this view.
+        # Used by the character-views feature to generate each view at its
+        # final crop aspect (e.g. 5:6 faces, 5:12 full body) instead of 16:9.
+        cv_w = body.get("width")
+        cv_h = body.get("height")
+        if cv_w and cv_h:
+            _inject_camera_canvas(graph, cv_w, cv_h)
+
         try:
             qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id, preview_method=preview_method)
         except httpx.HTTPError as e:
@@ -612,3 +660,53 @@ async def api_edit_translate_zh(request: Request):
             return {"translated": translated, "original": text}
         except Exception as e:
             return JSONResponse({"error": f"Translation failed: {e}"}, status_code=500)
+
+
+# ---- Draft a per-arch prompt from canonical traits via Ollama ----
+
+@router.post("/api/draft_prompt")
+async def api_draft_prompt(request: Request):
+    """
+    Draft an arch-specific image prompt (desc1) from an entity's arch-neutral
+    canonical traits. The frontend supplies the dialect instructions per arch.
+    Body: {
+        "canonical": str,          // arch-neutral trait text (the input)
+        "system_prompt": str,      // arch dialect instructions
+        "ollama_url": str?,        // default from settings
+        "ollama_model": str?,
+        "temperature": float?
+    }
+    Returns: { "text": str }
+    """
+    body = await request.json()
+    canonical = (body.get("canonical") or "").strip()
+    system_prompt = (body.get("system_prompt") or "").strip()
+    if not canonical:
+        return JSONResponse({"error": "canonical is required"}, status_code=400)
+    if not system_prompt:
+        return JSONResponse({"error": "system_prompt is required"}, status_code=400)
+
+    ollama_url = body.get("ollama_url", "http://127.0.0.1:11434")
+    ollama_model = body.get("ollama_model", "huihui_ai/qwen3-vl-abliterated:8b")
+    temperature = body.get("temperature", 0.7)
+
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        try:
+            resp = await client.post(
+                f"{ollama_url}/api/generate",
+                json={
+                    "model": ollama_model,
+                    "prompt": canonical,
+                    "system": system_prompt,
+                    "stream": False,
+                    "options": {"temperature": temperature},
+                },
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            drafted = (data.get("response") or "").strip()
+            if not drafted:
+                return JSONResponse({"error": "Empty draft response"}, status_code=500)
+            return {"text": drafted}
+        except Exception as e:
+            return JSONResponse({"error": f"Draft failed: {e}"}, status_code=500)

@@ -1,25 +1,43 @@
 """
-Template-based workflow builder for Wan SVI2Pro-FLF chained video generation.
+Template-based workflow builder for Wan SVI single-shot video generation.
 
-Loads workflows/wan_svi_segment.json as a single-segment template and
-configures it per-segment.  For multi-shot chains the backend runs
-the template once per segment, using ComfyUI's built-in SaveLatent /
-LoadLatent to chain the cut latent between runs.
+Loads workflows/wan_svi_segment.json (the kijai WanVideoWrapper SVIPro graph)
+and configures it for a single shot image.
 
-Multi-shot chain (N >= 2 shots):
-  Segment 0: anchor=shot[0], end=shot[1], prev_samples=vae_anchor (no prev latent)
-  Segment K: anchor=shot[K], end=shot[K+1], prev_samples=LoadLatent(seg K-1 output)
-  Each segment saves its WanCutLastSlot latent via SaveLatent for the next segment.
+NOTE: This base template is single-shot — one anchor LoadImage, no end-frame
+node. The MULTI-shot chain (board drag-select of 2+ different anchors) is NOT
+representable here and stays out of scope; build_segment_workflows raises for
+multi-shot input.
+
+Single-anchor EXTEND (segment_index >= 1) IS supported via a second template,
+wan_svi_chain_segment.json (Gen-3 = this graph + LoadLatent 2322 /
+ImageBatchExtendWithOverlap 2323 / VHS_LoadVideo 2325 / VHS_VideoCombine 2326).
+It keeps the same anchor image and appends a new segment that continues from the
+previous segment's saved latent (node 2319) + combined video, joined by a
+last-5-frames overlap blend. Per-segment the pose LoRA (via the wildcard) and
+prompt change; continuity rides the latent + overlap.
 
 Single-shot mode (N == 1):
-  "first_frame": shot image is the anchor (first frame), no end constraint.
-  "last_frame":  shot image is the end target (last frame), anchor is the same
-                 image but use_end_samples locks the ending.
+  "first_frame": the shot image is the anchor (first frame).
+  "last_frame":  same image used as the anchor (this graph has no separate
+                 end-frame path, so both modes resolve to the anchor image).
 
-Custom nodes required:
-  - ComfyUI-Wan-SVI2Pro-FLF (WanImageToVideoSVIProFLF, WanCutLastSlot)
-  - ComfyUI-VideoHelperSuite (VHS_VideoCombine)
-  - Various utility nodes (rgthree, pysssss, etc.)
+Key node IDs in wan_svi_segment.json (kijai WanVideoWrapper):
+  2315  LoadImage              — anchor image
+  2320  ImageResizeKJv2        — output width/height
+  660   WanVideoTextEncode     — positive_prompt + negative_prompt
+  2316  WanVideoSVIProEmbeds   — num_frames, motion_latent_count
+  664   INTConstant "Steps"    — total sampler steps
+  651   INTConstant "Split"    — high/low boundary (start_step of low pass)
+  665   CreateCFGScheduleFloatList — cfg_scale_start / cfg_scale_end
+  1884  Seed (rgthree)         — wildcard/seed
+  2049  WanVideoSamplerv2      — high-noise pass seed
+  2051  WanVideoSamplerv2      — low-noise pass seed
+  662   WanVideoModelLoader    — high-noise UNET
+  663   WanVideoModelLoader    — low-noise UNET
+  2318  WanVideoVAELoader      — VAE
+  646   LoadWanVideoT5TextEncoder — T5 text encoder
+  30    VHS_VideoCombine       — frame_rate, crf, filename_prefix (video output)
 """
 import copy
 import json
@@ -29,36 +47,26 @@ from typing import Any, Dict, List, Optional
 from app.config import PROJECT_DIR
 
 
-# ── Default settings (match the reference workflow) ─────────────────────────
+# ── Default settings (match the authored wan_svi_segment.json) ──────────────
 
 WAN_SVI_DEFAULTS = {
-    "megapixels": 0.5,
-    "length": 41,            # frames per segment (stride 4 → 11 latent slots)
-    "high_steps": 1,
-    "low_steps": 3,
-    "cfg": 1,
-    "sampler_name": "euler",
-    "scheduler": "simple",
-    "motion_latent_count": 1,
-    "slots_to_cut": 1,
-    "frame_rate": 16,
-    "crf": 19,
-    "vae_tile_size": 512,
-    "vae_overlap": 64,
-    "vae_temporal_size": 1000,
-    "vae_temporal_overlap": 8,
-    # Model paths — users override in settings
+    "length": 81,                 # num_frames (must be 4n+1)
+    "width": 1280,                # output width  (hardware cap: <= 1280x720)
+    "height": 720,                # output height
+    "steps_total": 8,             # node 664
+    "split_step": 4,              # node 651 (high/low boundary)
+    "cfg_scale_start": 2.0,       # node 665
+    "cfg_scale_end": 1.0,         # node 665
+    "motion_latent_count": 2,     # node 2316
+    "frame_rate": 16,             # node 30
+    "crf": 19,                    # node 30
     "high_noise_unet": "DasiwaWAN22I2V14BTruevision_boundbiteHighV10.safetensors",
     "low_noise_unet": "DasiwaWAN22I2V14BTruevision_boundbiteLowV10.safetensors",
-    "high_lcm_lora": "WAN\\lcm\\Wan21_I2V_14B_lightx2v_cfg_step_distill_lora_rank64.safetensors",
-    "low_lcm_lora": "WAN\\lcm\\wan2.2_t2v_A14b_high_noise_lora_rank64_lightx2v_4step_1217.safetensors",
-    "svi_high_lora": "WAN\\control\\SVI_Wan2.2-I2V-A14B_high_noise_lora_v2.0_pro.safetensors",
-    "svi_low_lora": "WAN\\control\\SVI_Wan2.2-I2V-A14B_low_noise_lora_v2.0_pro.safetensors",
-    "clip_name": "t5\\umt5_xxl_fp8_e4m3fn_scaled.safetensors",
     "vae_name": "wan_2.1_vae.safetensors",
+    "t5_name": "umt5-xxl-enc-bf16.safetensors",
 }
 
-# Default negative prompt (Chinese + English mix from the reference workflow)
+# Default negative prompt (Chinese + English, from the reference workflow).
 DEFAULT_NEGATIVE_PROMPT = (
     "色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，"
     "整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，"
@@ -67,123 +75,146 @@ DEFAULT_NEGATIVE_PROMPT = (
 )
 
 _TEMPLATE_PATH = os.path.join(PROJECT_DIR, "workflows", "wan_svi_segment.json")
+_CHAIN_TEMPLATE_PATH = os.path.join(PROJECT_DIR, "workflows", "wan_svi_chain_segment.json")
 
 
 def _load_template() -> Dict[str, Any]:
-    """Load the editable single-segment workflow template."""
+    """Load the single-shot WanVideoWrapper SVIPro workflow template."""
     with open(_TEMPLATE_PATH, "r", encoding="utf-8") as f:
         return json.load(f)
 
 
-def _configure_segment(
+def _load_chain_template() -> Dict[str, Any]:
+    """Load the Gen-3 chain-segment workflow template.
+
+    Same graph as wan_svi_segment.json plus four nodes that splice a new segment
+    onto the previous one: 2322 LoadLatent (prev latent), 2323
+    ImageBatchExtendWithOverlap (overlap=5 blend), 2325 VHS_LoadVideo (prev
+    combined video), 2326 VHS_VideoCombine (grown combined clip).
+    """
+    with open(_CHAIN_TEMPLATE_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _set(graph: Dict[str, Any], nid: str, key: str, val: Any) -> None:
+    """Set inputs[key]=val on node `nid` if the node (and its inputs) exist.
+
+    Guarded so a hand-edited graph that renames/removes a node degrades to
+    "leave the authored value" rather than raising a KeyError.
+    """
+    node = graph.get(nid)
+    if isinstance(node, dict) and isinstance(node.get("inputs"), dict):
+        node["inputs"][key] = val
+
+
+def _configure_single(
     graph: Dict[str, Any],
-    seg: int,
     anchor_img: str,
-    end_img: Optional[str],
     prompt: str,
     neg: str,
     s: Dict[str, Any],
     seed: int,
-    prev_latent_file: Optional[str],
-    use_end: bool = True,
-    latent_save_prefix: str = "SB_svi_chain/segment_out",
+    wildcard: Optional[Dict[str, str]] = None,
+    video_prefix: str = "SB_svi/segment_000",
 ) -> Dict[str, Any]:
+    """Configure the single-shot SVIPro graph in-place and return it."""
+    # Anchor image + output resolution
+    _set(graph, "2315", "image", anchor_img)
+    _set(graph, "2320", "width", int(s["width"]))
+    _set(graph, "2320", "height", int(s["height"]))
+
+    # ── BranchingWildcardNode inputs ──────────────────────────────────────
+    # The two wildcard nodes (1899 HIGH, 2311 LOW) resolve a tag `path` against
+    # the `mapping` tree and emit the per-tag WAN LoRA stack for each noise
+    # model. They share PATH (2312) + MAPPING (2004); HIGH/LOW LoRA mappings go
+    # to 2313 / 2314. Left empty the node errors, so always inject (possibly "").
+    wc = wildcard or {}
+    _set(graph, "2312", "text", wc.get("path", ""))
+    _set(graph, "2004", "text", wc.get("mapping", ""))
+    _set(graph, "2313", "text", wc.get("lora_mapping_high", ""))
+    _set(graph, "2314", "text", wc.get("lora_mapping_low", ""))
+
+    # Prompts (single node holds both positive and negative)
+    _set(graph, "660", "positive_prompt", prompt)
+    _set(graph, "660", "negative_prompt", neg)
+
+    # Frame count + motion latents
+    _set(graph, "2316", "num_frames", int(s["length"]))
+    _set(graph, "2316", "motion_latent_count", int(s["motion_latent_count"]))
+
+    # Step schedule: total steps + high/low boundary
+    _set(graph, "664", "value", int(s["steps_total"]))
+    _set(graph, "651", "value", int(s["split_step"]))
+
+    # CFG schedule
+    _set(graph, "665", "cfg_scale_start", s["cfg_scale_start"])
+    _set(graph, "665", "cfg_scale_end", s["cfg_scale_end"])
+
+    # Seeds — keep both sampler passes reproducible from the same base seed.
+    _set(graph, "1884", "seed", seed)
+    _set(graph, "2049", "seed", seed)
+    _set(graph, "2051", "seed", seed)
+
+    # Models / VAE / text encoder
+    _set(graph, "662", "model", s["high_noise_unet"])
+    _set(graph, "663", "model", s["low_noise_unet"])
+    _set(graph, "2318", "model_name", s["vae_name"])
+    _set(graph, "646", "model_name", s["t5_name"])
+
+    # Video output
+    _set(graph, "30", "frame_rate", int(s["frame_rate"]))
+    _set(graph, "30", "crf", int(s["crf"]))
+    _set(graph, "30", "filename_prefix", video_prefix)
+
+    return graph
+
+
+def _configure_chain_segment(
+    graph: Dict[str, Any],
+    anchor_img: str,
+    prompt: str,
+    neg: str,
+    s: Dict[str, Any],
+    seed: int,
+    prev_latent: str,
+    prev_video: str,
+    wildcard: Optional[Dict[str, str]] = None,
+    video_prefix: str = "SB_svi/segment_001",
+    combined_prefix: str = "SB_svi/combined_001",
+) -> Dict[str, Any]:
+    """Configure the Gen-3 chain-segment graph in-place and return it.
+
+    The chain graph is the single-shot graph plus four nodes that append the new
+    segment onto the previous one. The anchor stays the original shot image; only
+    the pose LoRA (via wildcard) and prompt change per segment, while continuity
+    rides the previous latent + the last-5-frames overlap blend.
+
+    Extra nodes configured here (on top of _configure_single):
+      2322 LoadLatent     — previous segment's saved latent (continuity)
+      2325 VHS_LoadVideo  — previous combined video (frames to extend)
+      2326 VHS_VideoCombine — grown combined clip (old + new)
+      2316 motion_latent_count forced to 1 (SVIProEmbeds now takes prev_samples)
+
+    prev_latent / prev_video must already be present in ComfyUI input/ (the route
+    downloads each from /view and re-uploads it before queuing this segment).
     """
-    Configure a copy of the template for one segment.
+    # Shared single-shot configuration: anchor, prompts, samplers, wildcard,
+    # models, and the own-clip output node 30 (this segment's standalone clip).
+    _configure_single(graph, anchor_img=anchor_img, prompt=prompt, neg=neg,
+                      s=s, seed=seed, wildcard=wildcard, video_prefix=video_prefix)
 
-    Args:
-        graph: Deep copy of the template to modify in-place.
-        seg: Segment index (0-based).
-        anchor_img: Filename of the anchor (first-frame) image in ComfyUI input/.
-        end_img: Filename of the end image, or None.
-        prompt: Positive prompt text.
-        neg: Negative prompt text.
-        s: Merged settings dict.
-        seed: Seed for this segment.
-        prev_latent_file: Path to saved latent from previous segment, or None for seg 0.
-        use_end: Whether to wire end_samples.
-        latent_save_prefix: Prefix for SaveLatent output.
+    # Continuity inputs from the previous segment.
+    _set(graph, "2322", "latent", prev_latent)
+    _set(graph, "2325", "video", prev_video)
 
-    Returns:
-        The modified graph dict (same object passed in).
-    """
-    # ── Images ────────────────────────────────────────────────────────────
-    graph["load_anchor"]["inputs"]["image"] = anchor_img
+    # The chain graph wires SVIProEmbeds.prev_samples, which expects a single
+    # motion latent — override the single-shot default (2).
+    _set(graph, "2316", "motion_latent_count", 1)
 
-    if end_img and use_end:
-        graph["load_end"]["inputs"]["image"] = end_img
-        graph["svi"]["inputs"]["use_end_samples"] = 1
-        graph["svi"]["inputs"]["end_samples"] = ["vae_end", 0]
-    else:
-        # Remove end image nodes — not needed
-        for nid in ("load_end", "resize_end", "vae_end"):
-            graph.pop(nid, None)
-        graph["svi"]["inputs"]["use_end_samples"] = 0
-        # Remove end_samples key if present
-        graph["svi"]["inputs"].pop("end_samples", None)
-
-    # ── Previous latent (segment chaining) ────────────────────────────────
-    is_first = prev_latent_file is None
-    if is_first:
-        # First segment: prev_samples = anchor latent, no LoadLatent needed
-        graph["svi"]["inputs"]["prev_samples"] = ["vae_anchor", 0]
-        graph["svi"]["inputs"]["motion_latent_count"] = 0
-        # Remove the LoadLatent node — not used for segment 0
-        graph.pop("load_prev_latent", None)
-    else:
-        # Subsequent segments: load the saved latent from previous segment
-        graph["load_prev_latent"]["inputs"]["latent"] = prev_latent_file
-        graph["svi"]["inputs"]["prev_samples"] = ["load_prev_latent", 0]
-        graph["svi"]["inputs"]["motion_latent_count"] = s["motion_latent_count"]
-
-    # ── Prompts ───────────────────────────────────────────────────────────
-    graph["positive"]["inputs"]["text"] = prompt
-    graph["negative"]["inputs"]["text"] = neg
-
-    # ── Seed ──────────────────────────────────────────────────────────────
-    graph["seed"]["inputs"]["seed"] = seed
-
-    # ── Per-segment settings ──────────────────────────────────────────────
-    graph["svi"]["inputs"]["length"] = s["length"]
-    graph["megapixels"]["inputs"]["value"] = s["megapixels"]
-    graph["high_steps"]["inputs"]["value"] = s["high_steps"]
-    graph["low_steps"]["inputs"]["value"] = s["low_steps"]
-    graph["ksampler_config"]["inputs"]["steps_total"] = s["high_steps"] + s["low_steps"]
-    graph["ksampler_config"]["inputs"]["refiner_step"] = s["high_steps"]
-    graph["ksampler_config"]["inputs"]["cfg"] = s["cfg"]
-    graph["ksampler_config"]["inputs"]["sampler_name"] = s["sampler_name"]
-    graph["ksampler_config"]["inputs"]["scheduler"] = s["scheduler"]
-    graph["ksamp_high"]["inputs"]["cfg"] = s["cfg"]
-    graph["ksamp_low"]["inputs"]["cfg"] = s["cfg"]
-    graph["cut_last_slot"]["inputs"]["slots_to_cut"] = s["slots_to_cut"]
-
-    # Model paths
-    graph["unet_high"]["inputs"]["unet_name"] = s["high_noise_unet"]
-    graph["unet_low"]["inputs"]["unet_name"] = s["low_noise_unet"]
-    graph["lcm_lora_high"]["inputs"]["lora_name"] = s["low_lcm_lora"]
-    graph["lcm_lora_low"]["inputs"]["lora_name"] = s["high_lcm_lora"]
-    graph["svi_lora_high"]["inputs"]["lora_name"] = s["svi_high_lora"]
-    graph["svi_lora_low"]["inputs"]["lora_name"] = s["svi_low_lora"]
-    graph["clip_loader"]["inputs"]["clip_name"] = s["clip_name"]
-    graph["vae_loader"]["inputs"]["vae_name"] = s["vae_name"]
-
-    # VAE decode settings
-    graph["vae_decode"]["inputs"]["tile_size"] = s["vae_tile_size"]
-    graph["vae_decode"]["inputs"]["overlap"] = s["vae_overlap"]
-    graph["vae_decode"]["inputs"]["temporal_size"] = s["vae_temporal_size"]
-    graph["vae_decode"]["inputs"]["temporal_overlap"] = s["vae_temporal_overlap"]
-
-    # Frame rate
-    graph["fps_int"]["inputs"]["value"] = s["frame_rate"]
-
-    # CRF
-    graph["video_output"]["inputs"]["crf"] = s["crf"]
-
-    # Save latent with unique prefix per segment
-    graph["save_cut_latent"]["inputs"]["filename_prefix"] = latent_save_prefix
-
-    # Video output prefix per segment
-    graph["video_output"]["inputs"]["filename_prefix"] = f"SB_svi_chain/segment_{seg:03d}"
+    # Grown combined clip (old + new joined by the overlap blend).
+    _set(graph, "2326", "frame_rate", int(s["frame_rate"]))
+    _set(graph, "2326", "crf", int(s["crf"]))
+    _set(graph, "2326", "filename_prefix", combined_prefix)
 
     return graph
 
@@ -196,102 +227,81 @@ def build_segment_workflows(
     settings: Optional[Dict[str, Any]] = None,
     single_shot_mode: Optional[str] = None,
     segment_lengths: Optional[List[int]] = None,
+    wildcard: Optional[Dict[str, str]] = None,
+    segment_index: int = 0,
+    prev_latent: Optional[str] = None,
+    prev_video: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
-    Build a list of per-segment workflow graphs for Wan SVI generation.
+    Build the per-segment workflow graph(s) for Wan SVI generation.
 
-    The backend queues these one at a time, waiting for each to complete
-    before queuing the next.  SaveLatent / LoadLatent chain the cut
-    latent between segments.
+    Currently only single-shot generation is supported by the active
+    wan_svi_segment template (see module docstring). Multi-shot chain input
+    raises ValueError until a chain workflow is wired up.
 
     Args:
         shot_filenames: Image filenames already uploaded to ComfyUI input/.
-        segment_prompts: Per-segment prompts.
+        segment_prompts: Per-segment prompts (only [0] is used for single-shot).
         negative_prompt: Overrides the default negative prompt if provided.
-        seed: Base seed (increments per segment).
+        seed: Base seed.
         settings: Override dict for WAN_SVI_DEFAULTS keys.
-        single_shot_mode: None | "first_frame" | "last_frame".
-        segment_lengths: Per-segment frame counts.
+        single_shot_mode: "first_frame" | "last_frame" (required here).
+        segment_lengths: Per-segment frame counts; [0] overrides length.
+        wildcard: BranchingWildcardNode inputs — dict with keys
+            "path", "mapping", "lora_mapping_high", "lora_mapping_low".
+        segment_index: 0 → base segment (Gen-2 wan_svi_segment). >= 1 → chain
+            segment (Gen-3 wan_svi_chain_segment) continuing from the previous
+            segment via prev_latent + prev_video.
+        prev_latent: Previous segment's SaveLatent filename, already re-uploaded
+            to ComfyUI input/. Required when segment_index >= 1.
+        prev_video: Previous segment's combined-video filename, already
+            re-uploaded to ComfyUI input/. Required when segment_index >= 1.
 
     Returns:
-        List of workflow graph dicts, one per segment.
+        A list with a single configured workflow graph (the requested segment).
     """
     s = {**WAN_SVI_DEFAULTS, **(settings or {})}
     neg = negative_prompt if negative_prompt is not None else DEFAULT_NEGATIVE_PROMPT
-    template = _load_template()
 
-    workflows = []
+    if not single_shot_mode:
+        raise ValueError(
+            "Multi-shot WAN chain is not supported by the current "
+            "wan_svi_segment workflow (single-shot only). Select a single shot."
+        )
+    if len(shot_filenames) < 1:
+        raise ValueError("Single-shot mode requires at least 1 image")
 
-    if single_shot_mode:
-        # ── Single-shot: one segment ────────────────────────────────────
-        if len(shot_filenames) < 1:
-            raise ValueError("Single-shot mode requires at least 1 image")
-        prompt = segment_prompts[0] if segment_prompts else ""
-        img = shot_filenames[0]
+    prompt = segment_prompts[0] if segment_prompts else ""
+    img = shot_filenames[0]
 
-        seg_s = s
-        if segment_lengths and len(segment_lengths) > 0:
-            seg_s = {**s, "length": segment_lengths[0]}
+    seg_s = s
+    if segment_lengths and len(segment_lengths) > 0:
+        seg_s = {**s, "length": segment_lengths[0]}
 
-        graph = copy.deepcopy(template)
-
-        if single_shot_mode == "first_frame":
-            _configure_segment(
-                graph, 0, anchor_img=img, end_img=None,
-                prompt=prompt, neg=neg, s=seg_s, seed=seed,
-                prev_latent_file=None, use_end=False,
-                latent_save_prefix="SB_svi_chain/seg_000",
+    if segment_index >= 1:
+        # Chain segment: continue from the previous segment's latent + combined
+        # video (Gen-3 template). Both must already be uploaded to input/.
+        if not prev_latent or not prev_video:
+            raise ValueError(
+                "segment_index >= 1 requires prev_latent and prev_video "
+                "(the previous segment's saved latent + combined video)."
             )
-        else:
-            # "last_frame" — image anchors AND ends
-            _configure_segment(
-                graph, 0, anchor_img=img, end_img=img,
-                prompt=prompt, neg=neg, s=seg_s, seed=seed,
-                prev_latent_file=None, use_end=True,
-                latent_save_prefix="SB_svi_chain/seg_000",
-            )
-
-        workflows.append(graph)
-
+        graph = copy.deepcopy(_load_chain_template())
+        _configure_chain_segment(
+            graph, anchor_img=img, prompt=prompt, neg=neg, s=seg_s, seed=seed,
+            prev_latent=prev_latent, prev_video=prev_video, wildcard=wildcard,
+            video_prefix=f"SB_svi/segment_{segment_index:03d}",
+            combined_prefix=f"SB_svi/combined_{segment_index:03d}",
+        )
     else:
-        # ── Multi-shot chain ────────────────────────────────────────────
-        if len(shot_filenames) < 2:
-            raise ValueError("Chain mode requires at least 2 shot images")
-        num_segments = len(shot_filenames) - 1
+        # Base segment (0): the single-shot template. Its own clip (node 30) is
+        # the "combined" video for the first segment, and it SaveLatents (2319)
+        # so segment 1 can continue from it. This template has no separate
+        # end-frame path, so "first_frame"/"last_frame" both resolve to the
+        # single anchor image.
+        graph = copy.deepcopy(_load_template())
+        _configure_single(graph, anchor_img=img, prompt=prompt, neg=neg,
+                          s=seg_s, seed=seed, wildcard=wildcard,
+                          video_prefix="SB_svi/segment_000")
 
-        # Pad prompts if fewer than needed
-        prompts = list(segment_prompts)
-        while len(prompts) < num_segments:
-            prompts.append(prompts[-1] if prompts else "")
-
-        for seg in range(num_segments):
-            anchor_img = shot_filenames[seg]
-            end_img = shot_filenames[seg + 1]
-
-            seg_s = s
-            if segment_lengths and seg < len(segment_lengths):
-                seg_s = {**s, "length": segment_lengths[seg]}
-
-            # Previous segment's saved latent file path
-            # SaveLatent appends _00001_.latent to the prefix
-            prev_latent_file = None
-            if seg > 0:
-                prev_latent_file = f"SB_svi_chain/seg_{seg - 1:03d}_00001_.latent"
-
-            graph = copy.deepcopy(template)
-            _configure_segment(
-                graph, seg,
-                anchor_img=anchor_img,
-                end_img=end_img,
-                prompt=prompts[seg],
-                neg=neg,
-                s=seg_s,
-                seed=seed + seg,
-                prev_latent_file=prev_latent_file,
-                use_end=True,
-                latent_save_prefix=f"SB_svi_chain/seg_{seg:03d}",
-            )
-
-            workflows.append(graph)
-
-    return workflows
+    return [graph]

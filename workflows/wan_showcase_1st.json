@@ -1,0 +1,461 @@
+{
+  "6": {
+    "inputs": {
+      "text": "the girl appears in various scenes showcasing high quality visual effects and lighting, each scene cuts to the next scene featuring the same woman. she appears in a robe, she is casting spells casting a swirling yellow light. Different scenes feature the same woman in a variety of poses where she adventures through the ruins, casts a purple lightning spell crackling,  spins around with her hands stretched out,  casts a blue fire spell bursting, casts a green spell that shoots vines out of her hands. The scenes feature the same woman from different focal lengths, such as wide shots, medium shots, facial and close-up shots of the same subject. The view changes between scenes to show the same subject from different angles such as medium-angle, low-angle and high angle view. She is alone. The environment is inside in a dark temple.",
+      "clip": [
+        "95",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP Text Encode (Positive Prompt)"
+    }
+  },
+  "7": {
+    "inputs": {
+      "text": "deformed, contortion, cripple, broken, grotesque, weird, horror, conjoined, twins, talking, chattering",
+      "clip": [
+        "95",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP Text Encode (Negative Prompt)"
+    }
+  },
+  "8": {
+    "inputs": {
+      "samples": [
+        "617",
+        0
+      ],
+      "vae": [
+        "39",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "39": {
+    "inputs": {
+      "vae_name": "wan_2.1_vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE"
+    }
+  },
+  "54": {
+    "inputs": {
+      "shift": 6,
+      "model": [
+        "99",
+        0
+      ]
+    },
+    "class_type": "ModelSamplingSD3",
+    "_meta": {
+      "title": "ModelSamplingSD3"
+    }
+  },
+  "55": {
+    "inputs": {
+      "shift": 5,
+      "model": [
+        "851",
+        0
+      ]
+    },
+    "class_type": "ModelSamplingSD3",
+    "_meta": {
+      "title": "ModelSamplingSD3"
+    }
+  },
+  "63": {
+    "inputs": {
+      "width": [
+        "463",
+        1
+      ],
+      "height": [
+        "463",
+        2
+      ],
+      "length": [
+        "824",
+        0
+      ],
+      "batch_size": 1,
+      "positive": [
+        "6",
+        0
+      ],
+      "negative": [
+        "7",
+        0
+      ],
+      "vae": [
+        "39",
+        0
+      ],
+      "start_image": [
+        "463",
+        0
+      ]
+    },
+    "class_type": "WanImageToVideo",
+    "_meta": {
+      "title": "WanImageToVideo"
+    }
+  },
+  "85": {
+    "inputs": {
+      "lora_name": "WAN\\lcm\\Wan_2_2_I2V_A14B_HIGH_lightx2v_4step_lora_v1030_rank_64_bf16.safetensors",
+      "strength_model": 1,
+      "model": [
+        "98",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "Load LoRA"
+    }
+  },
+  "87": {
+    "inputs": {
+      "lora_name": "WAN\\lcm\\lightx2v_I2V_14B_480p_cfg_step_distill_rank256_bf16.safetensors",
+      "strength_model": 1,
+      "model": [
+        "97",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "Load LoRA"
+    }
+  },
+  "95": {
+    "inputs": {
+      "clip_name": "t5\\umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "type": "wan",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Load CLIP"
+    }
+  },
+  "96": {
+    "inputs": {
+      "frame_rate": 16,
+      "loop_count": 0,
+      "filename_prefix": "wan",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 13,
+      "save_metadata": false,
+      "trim_to_audio": false,
+      "pingpong": false,
+      "save_output": true,
+      "images": [
+        "8",
+        0
+      ]
+    },
+    "class_type": "VHS_VideoCombine",
+    "_meta": {
+      "title": "Video Combine 🎥🅥🅗🅢"
+    }
+  },
+  "97": {
+    "inputs": {
+      "unet_name": "DasiwaWAN22I2V14BTruevision_boundbiteLowV10.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Diffusion Model"
+    }
+  },
+  "98": {
+    "inputs": {
+      "unet_name": "DasiwaWAN22I2V14BTruevision_boundbiteHighV10.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Diffusion Model"
+    }
+  },
+  "99": {
+    "inputs": {
+      "lora_name": "WAN\\W22_Multiscene_Photoshoot_Softcore_i2v_HN.safetensors",
+      "strength_model": 0.75,
+      "model": [
+        "880",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "Load LoRA"
+    }
+  },
+  "133": {
+    "inputs": {
+      "value": -402755711697508
+    },
+    "class_type": "PrimitiveInt",
+    "_meta": {
+      "title": "Seed Number"
+    }
+  },
+  "463": {
+    "inputs": {
+      "width": [
+        "793",
+        0
+      ],
+      "height": [
+        "793",
+        1
+      ],
+      "interpolation": "lanczos",
+      "method": "keep proportion",
+      "condition": "always",
+      "multiple_of": 0,
+      "image": [
+        "886",
+        0
+      ]
+    },
+    "class_type": "ImageResize+",
+    "_meta": {
+      "title": "🔧 Image Resize"
+    }
+  },
+  "616": {
+    "inputs": {
+      "add_noise": "enable",
+      "noise_seed": [
+        "133",
+        0
+      ],
+      "steps": 10,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "start_at_step": 0,
+      "end_at_step": 5,
+      "return_with_leftover_noise": "disable",
+      "model": [
+        "54",
+        0
+      ],
+      "positive": [
+        "63",
+        0
+      ],
+      "negative": [
+        "63",
+        1
+      ],
+      "latent_image": [
+        "63",
+        2
+      ]
+    },
+    "class_type": "KSamplerAdvanced",
+    "_meta": {
+      "title": "KSampler (Advanced)"
+    }
+  },
+  "617": {
+    "inputs": {
+      "add_noise": "enable",
+      "noise_seed": [
+        "133",
+        0
+      ],
+      "steps": 10,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "start_at_step": 5,
+      "end_at_step": 10000,
+      "return_with_leftover_noise": "disable",
+      "model": [
+        "55",
+        0
+      ],
+      "positive": [
+        "63",
+        0
+      ],
+      "negative": [
+        "63",
+        1
+      ],
+      "latent_image": [
+        "616",
+        0
+      ]
+    },
+    "class_type": "KSamplerAdvanced",
+    "_meta": {
+      "title": "KSampler (Advanced)"
+    }
+  },
+  "783": {
+    "inputs": {
+      "width": 896,
+      "height": 1344
+    },
+    "class_type": "SetImageSize",
+    "_meta": {
+      "title": "2nd phase image size"
+    }
+  },
+  "793": {
+    "inputs": {
+      "width": 384,
+      "height": 576
+    },
+    "class_type": "SetImageSize",
+    "_meta": {
+      "title": "1 st phase image size"
+    }
+  },
+  "822": {
+    "inputs": {
+      "value": "a - 1 / 4",
+      "a": [
+        "824",
+        0
+      ]
+    },
+    "class_type": "SimpleMath+",
+    "_meta": {
+      "title": "🔧 Simple Math"
+    }
+  },
+  "824": {
+    "inputs": {
+      "value": 257
+    },
+    "class_type": "easy int",
+    "_meta": {
+      "title": "Number Of Frames"
+    }
+  },
+  "825": {
+    "inputs": {
+      "value": "a / 4",
+      "a": [
+        "822",
+        0
+      ]
+    },
+    "class_type": "SimpleMath+",
+    "_meta": {
+      "title": "🔧 Simple Math"
+    }
+  },
+  "826": {
+    "inputs": {
+      "value": "a + 1",
+      "a": [
+        "825",
+        0
+      ]
+    },
+    "class_type": "SimpleMath+",
+    "_meta": {
+      "title": "🔧 Simple Math"
+    }
+  },
+  "851": {
+    "inputs": {
+      "lora_name": "WAN\\W22_Multiscene_Photoshoot_Softcore_i2v_LN.safetensors",
+      "strength_model": 0.75,
+      "model": [
+        "881",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "Load LoRA"
+    }
+  },
+  "880": {
+    "inputs": {
+      "lora_name": "WAN\\SmoothMixAnimationStyle_High.safetensors",
+      "strength_model": 0.3,
+      "model": [
+        "85",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "Load LoRA"
+    }
+  },
+  "881": {
+    "inputs": {
+      "lora_name": "WAN\\SmoothMixAnimation_Low.safetensors",
+      "strength_model": 0.3,
+      "model": [
+        "87",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "Load LoRA"
+    }
+  },
+  "884": {
+    "inputs": {
+      "image": "last ned (8).png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Image"
+    }
+  },
+  "886": {
+    "inputs": {
+      "width": [
+        "783",
+        0
+      ],
+      "height": [
+        "783",
+        1
+      ],
+      "upscale_method": "lanczos",
+      "keep_proportion": "resize",
+      "pad_color": "0, 0, 0",
+      "crop_position": "center",
+      "divisible_by": 2,
+      "device": "cpu",
+      "image": [
+        "884",
+        0
+      ]
+    },
+    "class_type": "ImageResizeKJv2",
+    "_meta": {
+      "title": "Resize Image v2"
+    }
+  }
+}

@@ -1,0 +1,155 @@
+{
+  "11": {
+    "inputs": {
+      "upscale_method": "nearest-exact",
+      "scale_by": 1.5,
+      "samples": ["201", 0]
+    },
+    "class_type": "LatentUpscaleBy",
+    "_meta": { "title": "Upscale Latent By" }
+  },
+  "19": {
+    "inputs": {
+      "model": ["37", 0],
+      "conditioning": ["29", 0]
+    },
+    "class_type": "BasicGuider",
+    "_meta": { "title": "BasicGuider" }
+  },
+  "20": {
+    "inputs": {
+      "sampler_name": "res_multistep"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": { "title": "KSamplerSelect (refine)" }
+  },
+  "23": {
+    "inputs": {
+      "samples": ["96", 0],
+      "vae": ["85", 0]
+    },
+    "class_type": "VAEDecode",
+    "_meta": { "title": "VAE Decode" }
+  },
+  "29": {
+    "inputs": {
+      "text": ["93", 1],
+      "clip": ["37", 1]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": { "title": "Positive Prompt" }
+  },
+  "35": {
+    "inputs": {
+      "scheduler": "simple",
+      "steps": 10,
+      "denoise": 0.5,
+      "model": ["37", 0]
+    },
+    "class_type": "BasicScheduler",
+    "_meta": { "title": "BasicScheduler (refine denoise)" }
+  },
+  "37": {
+    "inputs": {
+      "model": ["83", 0],
+      "clip": ["84", 0],
+      "lora_stack": ["93", 3]
+    },
+    "class_type": "CR Apply LoRA Stack",
+    "_meta": { "title": "CR Apply LoRA Stack" }
+  },
+  "73": {
+    "inputs": {
+      "anything": ["82", 0]
+    },
+    "class_type": "easy cleanGpuUsed",
+    "_meta": { "title": "Clean VRAM Used" }
+  },
+  "82": {
+    "inputs": {
+      "seed": -1
+    },
+    "class_type": "Seed (rgthree)",
+    "_meta": { "title": "Seed (rgthree)" }
+  },
+  "83": {
+    "inputs": {
+      "unet_name": "z_image_turbo_bf16.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": { "title": "Load Diffusion Model (Z-Image Turbo)" }
+  },
+  "84": {
+    "inputs": {
+      "clip_name": "qwen_3_4b.safetensors",
+      "type": "qwen_image",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": { "title": "CLIPLoader (Z-Image)" }
+  },
+  "85": {
+    "inputs": {
+      "vae_name": "ae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": { "title": "Load VAE" }
+  },
+  "93": {
+    "inputs": {
+      "path": "",
+      "mapping": ["108", 0],
+      "image_lora_mapping": "",
+      "lora_mapping": "",
+      "seed": ["73", 0],
+      "tag_delim": "/",
+      "text_delim": ",",
+      "video_delim": ",",
+      "weighting_mode": "uniform",
+      "weight_scale": 1
+    },
+    "class_type": "BranchingWildcardNode",
+    "_meta": { "title": "Branching Wildcard" }
+  },
+  "96": {
+    "inputs": {
+      "noise": ["111", 0],
+      "guider": ["19", 0],
+      "sampler": ["20", 0],
+      "sigmas": ["35", 0],
+      "latent_image": ["11", 0]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": { "title": "SamplerCustomAdvanced" }
+  },
+  "108": {
+    "inputs": {
+      "text": ""
+    },
+    "class_type": "Text Multiline",
+    "_meta": { "title": "Text Multiline" }
+  },
+  "109": {
+    "inputs": {
+      "filename_prefix": "zimage/2nd/zimage_refine",
+      "images": ["23", 0]
+    },
+    "class_type": "SaveImage",
+    "_meta": { "title": "Save Image (step 2)" }
+  },
+  "111": {
+    "inputs": {
+      "noise_seed": ["82", 0]
+    },
+    "class_type": "RandomNoise",
+    "_meta": { "title": "RandomNoise" }
+  },
+  "201": {
+    "inputs": {
+      "latent": "StoryBoard/latent_00001_.latent"
+    },
+    "class_type": "LoadLatent",
+    "_meta": { "title": "Load Latent (from step 1)" }
+  }
+}

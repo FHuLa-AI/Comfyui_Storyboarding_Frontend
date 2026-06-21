@@ -80,6 +80,13 @@ const UI = SB.showcaseUI;
     d = UI._loadPersisted("char1");
     eq(d, null, "load: nothing reviewable/active → null");
 
+    // finished pass 2 (finalUrl present) → done, survives reload/view switch
+    SB._showcaseSession = { entityId: "char1", lowresUrl: "low.mp4", finalUrl: "final.mp4", _activePromptId: null, _activePass: null };
+    UI._persistSession();
+    d = UI._loadPersisted("char1");
+    eq(d.phase, "done", "load: finished pass2 → done");
+    eq(d.finalUrl, "final.mp4", "load: finalUrl restored");
+
     // per-sheet independence: sheet 0 and sheet 1 keep separate videos
     SB._showcaseSession = { entityId: "char1", sheetIdx: 0, lowresUrl: "sheet0.mp4" };
     UI._persistSession();
@@ -91,7 +98,7 @@ const UI = SB.showcaseUI;
 
 // ───────── _finishResumedPass: advance + save ─────────
 (function () {
-    // pass 2 → final saved, phase done, gallery clip registered, persisted cleared
+    // pass 2 → final saved, phase done, gallery clip registered, persisted (survives reload)
     addedAssets = [];
     SB._showcaseSession = { entityId: "char1", prompt: "p", phase: "pass2", _activePromptId: "x", _activeNodeId: "883", _activePass: 2 };
     UI._persistSession();
@@ -102,7 +109,8 @@ const UI = SB.showcaseUI;
     eq(addedAssets.length, 1, "finish pass2: one gallery clip registered");
     eq(addedAssets[0].type, "video", "finish pass2: registered as video");
     eq(addedAssets[0].meta.showcase, "final", "finish pass2: meta kind final");
-    eq(SB.db.get("bw_showcase_char1_0"), null, "finish pass2: persisted record cleared");
+    ok(SB.db.get("bw_showcase_char1_0"), "finish pass2: done state persisted (survives reload)");
+    eq(UI._loadPersisted("char1", 0).phase, "done", "finish pass2: reload restores done view");
 
     // pass 1 → lowres saved, phase review, persisted (resumable), pass1 clip registered
     addedAssets = [];

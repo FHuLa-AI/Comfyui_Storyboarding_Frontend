@@ -140,6 +140,8 @@ SB.showcaseUI = (function () {
                 d.phase = d._activePass === 2 ? "pass2" : "pass1";
                 return d;
             }
+            // A finished pass 2 persists its final video — restore the done view.
+            if (d.finalUrl) { d.phase = "done"; return d; }
             if (!d.lowresUrl) return null;   // otherwise only a reviewable pass 1
             d.phase = "review";
             return d;
@@ -394,7 +396,7 @@ SB.showcaseUI = (function () {
             var finalUrl = await _runPass2();
             if (SB._showcaseSession !== s) return;
             s.finalUrl = finalUrl; s.phase = "done"; s.pct = 100;
-            _clearPersisted(s.entityId, s.sheetIdx);   // finished — nothing left to resume
+            _persistSession();   // finished — persist the done state so it survives reload/view switch
         } catch (err) {
             if (SB._showcaseSession !== s) return;
             console.error("[showcase] pass2 error", err);
@@ -794,7 +796,7 @@ SB.showcaseUI = (function () {
         } else {
             s.finalUrl = url; s.phase = "done"; s.pct = 100;
             _registerVideo(url, "final");
-            _clearPersisted(s.entityId, s.sheetIdx);
+            _persistSession();
         }
         if (SB._endGenTracking) SB._endGenTracking();
         _maybeRender();

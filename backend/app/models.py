@@ -28,6 +28,11 @@ class StageParams(BaseModel):
     output_prefix: Optional[str] = None
     loras: Optional[List[LoRAItem]] = None
 
+    # Per-arch sampler settings (mapped to arch-specific nodes in param_maps).
+    steps: Optional[int] = None
+    cfg: Optional[float] = None
+    sampler: Optional[str] = None
+
     # Model architecture: "illustrious" (default/SDXL), "flux", "anima", "z-image"
     model_arch: Optional[str] = None
 
@@ -85,6 +90,8 @@ class PromptGenParams(BaseModel):
     ollama_seed: Optional[int] = None
     ollama_enable_seed: Optional[bool] = None  # False when seed is -1 (random)
     ollama_temperature: Optional[float] = None
+    ollama_enable_num_ctx: Optional[bool] = None
+    ollama_num_ctx: Optional[int] = None
     system_prompt: Optional[str] = None
     resize_width: Optional[int] = None
     resize_height: Optional[int] = None

@@ -19,7 +19,9 @@ from typing import Dict, List, Tuple
 # Shared base params used by all steps
 _BASE_PARAMS: Dict[str, List[Tuple[str, str, str]]] = {
     "positive_prompt": [],
-    "negative_prompt": [],
+    # Negative text lives in the from/to transition pair (27 "Negative from",
+    # 28 "Negative to"); set both so the blended negative is uniform.
+    "negative_prompt": [("27", "inputs", "text"), ("28", "inputs", "text")],
     # Seed lives on node 82 (Seed rgthree) → feeds node 111 (RandomNoise)
     "seed": [("82", "inputs", "seed")],
     "width": [("99", "inputs", "value1")],
@@ -36,6 +38,12 @@ _BASE_PARAMS: Dict[str, List[Tuple[str, str, str]]] = {
     "path": [("93", "inputs", "path")],
 
     "checkpoint": [("83", "inputs", "ckpt_name")],
+
+    # Per-arch sampler settings: BasicScheduler (35) steps, Cfg Literal (25) cfg,
+    # KSamplerSelect (20) sampler_name.
+    "steps": [("35", "inputs", "steps")],
+    "cfg": [("25", "inputs", "float")],
+    "sampler": [("20", "inputs", "sampler_name")],
 
     # Output subfolder — SaveImage filename_prefix supports slashes for subfolders
     # e.g. "characters/warrior/berserker/img" → output/characters/warrior/berserker/img_00001.png
@@ -64,6 +72,10 @@ _FLUX_BASE_PARAMS: Dict[str, List[Tuple[str, str, str]]] = {
     "checkpoint": [("83", "inputs", "unet_name")],
     "output_prefix": [("110", "inputs", "filename_prefix")],
     "flux_guidance": [("86", "inputs", "guidance")],
+    # Flux: cfg maps to FluxGuidance; steps on BasicScheduler (35); sampler on KSamplerSelect (20).
+    "steps": [("35", "inputs", "steps")],
+    "cfg": [("86", "inputs", "guidance")],
+    "sampler": [("20", "inputs", "sampler_name")],
 }
 
 IMAGE_FIRST_FLUX_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
@@ -76,7 +88,8 @@ IMAGE_FIRST_FLUX_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
 # Supports negative prompt via CFGGuider.  checkpoint → unet_name.
 _ANIMA_BASE_PARAMS: Dict[str, List[Tuple[str, str, str]]] = {
     "positive_prompt": [],
-    "negative_prompt": [],
+    # Single CLIPTextEncode negative (node 27) feeding the CFGGuider.
+    "negative_prompt": [("27", "inputs", "text")],
     "seed": [("82", "inputs", "seed")],
     "width": [("99", "inputs", "value1")],
     "height": [("99", "inputs", "value2")],
@@ -86,6 +99,10 @@ _ANIMA_BASE_PARAMS: Dict[str, List[Tuple[str, str, str]]] = {
     "path": [("93", "inputs", "path")],
     "checkpoint": [("83", "inputs", "unet_name")],
     "output_prefix": [("110", "inputs", "filename_prefix")],
+    # Anima: CFGGuider with Cfg Literal (25); BasicScheduler (35); KSamplerSelect (20).
+    "steps": [("35", "inputs", "steps")],
+    "cfg": [("25", "inputs", "float")],
+    "sampler": [("20", "inputs", "sampler_name")],
 }
 
 IMAGE_FIRST_ANIMA_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
@@ -107,6 +124,9 @@ _ZIMAGE_BASE_PARAMS: Dict[str, List[Tuple[str, str, str]]] = {
     "lora_mapping": [("93", "inputs", "lora_mapping")],
     "path": [("93", "inputs", "path")],
     "checkpoint": [("83", "inputs", "unet_name")],
+    # Z-Image: BasicGuider (no CFG); BasicScheduler (35) steps; KSamplerSelect (20) sampler.
+    "steps": [("35", "inputs", "steps")],
+    "sampler": [("20", "inputs", "sampler_name")],
     "output_prefix": [("110", "inputs", "filename_prefix")],
 }
 
@@ -122,6 +142,32 @@ IMAGE_SECOND_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
     "output_prefix": [("109", "inputs", "filename_prefix")],
     "latent_filename": [("201", "inputs", "latent")],
 }
+
+# Per-arch secondpass (Flux / Anima / Z-Image). These mirror their firstpass
+# loaders but load the step-1 latent (node 201), upscale it (node 11), and refine
+# with a baked denoise. Only plumbing is injected — steps/cfg/sampler/denoise stay
+# in the workflow JSON so the refine settings are tuned there, not overridden by
+# the firstpass arch settings. Node-ID contract: 201 latent, 109 save, 108 mapping,
+# 93 BW, 82 seed, 83 UNET.
+_SECOND_ARCH_COMMON: Dict[str, List[Tuple[str, str, str]]] = {
+    "mapping_styles": [("108", "inputs", "text")],
+    "image_lora_mapping": [("93", "inputs", "image_lora_mapping")],
+    "lora_mapping": [("93", "inputs", "lora_mapping")],
+    "path": [("93", "inputs", "path")],
+    "seed": [("82", "inputs", "seed")],
+    "checkpoint": [("83", "inputs", "unet_name")],
+    "output_prefix": [("109", "inputs", "filename_prefix")],
+    "latent_filename": [("201", "inputs", "latent")],
+}
+
+IMAGE_SECOND_FLUX_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = dict(_SECOND_ARCH_COMMON)
+
+IMAGE_SECOND_ANIMA_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
+    **_SECOND_ARCH_COMMON,
+    "negative_prompt": [("27", "inputs", "text")],
+}
+
+IMAGE_SECOND_ZIMAGE_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = dict(_SECOND_ARCH_COMMON)
 
 # Step 3 (thirdpass): base params + input_image for LoadImage node 202
 # Override output_prefix to point at step 3's SaveImage (node 79)
@@ -152,6 +198,8 @@ VIDEO_PROMPT_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
     "ollama_seed":        [("7", "inputs", "seed")],
     "ollama_enable_seed": [("7", "inputs", "enable_seed")],
     "ollama_temperature": [("7", "inputs", "temperature")],
+    "ollama_enable_num_ctx": [("7", "inputs", "enable_num_ctx")],
+    "ollama_num_ctx":     [("7", "inputs", "num_ctx")],
     "system_prompt":      [("6", "inputs", "text")],
     "resize_width":       [("3", "inputs", "width")],
     "resize_height":      [("3", "inputs", "height")],
@@ -324,6 +372,54 @@ BG_REMOVE_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
     "source_image": [("1", "inputs", "image")],
 }
 
+# ── Character showcase (two-stage WAN pipeline) ─────────────────────────────
+#
+# Pass 1 (wan_showcase_1st.json) — contact sheet → 257-frame low-res video:
+#   Node 6   – CLIPTextEncode    (positive / showcase prompt)
+#   Node 7   – CLIPTextEncode    (negative prompt)
+#   Node 133 – PrimitiveInt      (seed)
+#   Node 884 – LoadImage         (multiview contact sheet)
+#   Node 824 – easy int          (frame count = 257; chunk math depends on 4n+1)
+#   Node 96  – VHS_VideoCombine  (low-res output → input to pass 2)
+#
+# Frame count is intentionally NOT exposed: nodes 822/825/826 derive the 4-way
+# split from 257 (must stay 4n+1), so changing it would desync pass 2's splitter.
+SHOWCASE_FIRST_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
+    "positive_prompt": [("6", "inputs", "text")],
+    "negative_prompt": [("7", "inputs", "text")],
+    "seed":            [("133", "inputs", "value")],
+    "source_image":    [("884", "inputs", "image")],
+}
+
+# Pass 2 (wan_showcase_2nd.json) — load pass-1 video + sheet, split into 4,
+# upscale + ClownsharKSampler refine + RIFE, re-batch, RTX super-res, combine:
+#   Node 6   – CLIPTextEncode        (positive — same showcase prompt)
+#   Node 7   – CLIPTextEncode        (negative)
+#   Nodes 655/665/666/667 – ClownsharKSampler_Beta (per-chunk refiners; seed)
+#   Node 884 – LoadImage             (multiview contact sheet, anchor)
+#   Node 887 – VHS_LoadVideo         (the low-res mp4 from pass 1; `video` filename)
+#   Node 883 – VHS_VideoCombine      (final RTX-upscaled output)
+SHOWCASE_SECOND_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
+    "positive_prompt": [("6", "inputs", "text")],
+    "negative_prompt": [("7", "inputs", "text")],
+    "seed": [
+        ("655", "inputs", "seed"),
+        ("665", "inputs", "seed"),
+        ("666", "inputs", "seed"),
+        ("667", "inputs", "seed"),
+    ],
+    "source_image": [("884", "inputs", "image")],
+    "input_video":  [("887", "inputs", "video")],
+    # Per-chunk frame count for FL_VideoBatchSplitter (node 478). Must equal
+    # (loaded_frames)//output_count or the splitter errors. The exported graph
+    # wired this to the 257 total; the route injects the correct value.
+    "chunk_frames": [("478", "inputs", "frames_per_batch")],
+    # Per-chunk conditioning length for WanImageToVideo (node 489) = chunk frames
+    # + 1 inserted anchor. Must match the chunk latent or sampling tensor-mismatch
+    # errors. Also wired to the 257 total in the exported graph.
+    "chunk_length": [("489", "inputs", "length")],
+}
+
 
 PARAM_MAP: Dict[str, Dict[str, List[Tuple[str, str, str]]]] = {
     "image_first": IMAGE_FIRST_PARAM_MAP,
@@ -331,6 +427,9 @@ PARAM_MAP: Dict[str, Dict[str, List[Tuple[str, str, str]]]] = {
     "image_first_anima": IMAGE_FIRST_ANIMA_PARAM_MAP,
     "image_first_zimage": IMAGE_FIRST_ZIMAGE_PARAM_MAP,
     "image_second": IMAGE_SECOND_PARAM_MAP,
+    "image_second_flux": IMAGE_SECOND_FLUX_PARAM_MAP,
+    "image_second_anima": IMAGE_SECOND_ANIMA_PARAM_MAP,
+    "image_second_zimage": IMAGE_SECOND_ZIMAGE_PARAM_MAP,
     "image_third": IMAGE_THIRD_PARAM_MAP,
     "video_prompt": VIDEO_PROMPT_PARAM_MAP,
     "video_single": VIDEO_SINGLE_PARAM_MAP,
@@ -341,4 +440,6 @@ PARAM_MAP: Dict[str, Dict[str, List[Tuple[str, str, str]]]] = {
     "edit_camera": EDIT_CAMERA_PARAM_MAP,
     "sam_segment": SAM_SEGMENT_PARAM_MAP,
     "bg_remove": BG_REMOVE_PARAM_MAP,
+    "showcase_first": SHOWCASE_FIRST_PARAM_MAP,
+    "showcase_second": SHOWCASE_SECOND_PARAM_MAP,
 }

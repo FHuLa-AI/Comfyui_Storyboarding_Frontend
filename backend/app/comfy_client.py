@@ -18,6 +18,7 @@ async def queue_prompt(
     graph: Dict[str, Any],
     client_id: Optional[str] = None,
     preview_method: Optional[str] = None,
+    animated_preview: bool = False,
 ) -> Dict[str, str]:
     """Send a workflow graph to ComfyUI /prompt.
     Returns dict with prompt_id and client_id.
@@ -25,7 +26,14 @@ async def queue_prompt(
     share the same WS channel so concurrent jobs get progress events.
     preview_method: latent preview method override sent via extra_data
     (e.g. 'latent2rgb', 'taesd', 'auto', 'none').  ComfyUI defaults to
-    whatever --preview-method was passed at startup when this is omitted."""
+    whatever --preview-method was passed at startup when this is omitted.
+
+    animated_preview: when True, set the VideoHelperSuite flag that makes its
+    WrappedPreviewer decode and stream EVERY frame per sampler step (animated
+    in-progress preview) instead of core's single-frame latent preview. VHS
+    reads this from extra_data.extra_pnginfo.workflow.extra.VHS_latentpreview;
+    the ComfyUI frontend sets it from "Display animated previews when sampling".
+    """
     if client_id is None:
         client_id = f"storyboard-{uuid.uuid4()}"
 
@@ -33,11 +41,20 @@ async def queue_prompt(
     if preview_method:
         extra_data["preview_method"] = preview_method
 
+    # extra_pnginfo must live INSIDE extra_data — that's the dict ComfyUI stores
+    # as the prompt's extra (and what VHS reads). A previous top-level key was
+    # silently ignored. VHS_latentpreviewrate 0 = auto-rate from its table.
+    if animated_preview:
+        extra_data["extra_pnginfo"] = {
+            "workflow": {
+                "extra": {"VHS_latentpreview": True, "VHS_latentpreviewrate": 0}
+            }
+        }
+
     payload = {
         "prompt": graph,
         "client_id": client_id,
         "extra_data": extra_data,
-        "extra_pnginfo": {"workflow": graph},
     }
     r = await client.post(f"{comfyui_url}/prompt", json=payload, timeout=60)
     r.raise_for_status()

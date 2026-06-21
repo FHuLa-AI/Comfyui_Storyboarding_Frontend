@@ -280,7 +280,7 @@ SB.renderEntityEditor = function (type, title, subtitle) {
     const imageLoras = activeEntity && Array.isArray(activeEntity.imageLoras) && activeEntity.imageLoras.length
         ? activeEntity.imageLoras : [{ path: "", strength: "" }];
     const wanLoras = activeEntity && Array.isArray(activeEntity.wanLoras) && activeEntity.wanLoras.length
-        ? activeEntity.wanLoras : [{ path: "", strength: "", lowmem: false }];
+        ? activeEntity.wanLoras : [{ highPath: "", lowPath: "", highStrength: "", lowStrength: "", lowmem: false }];
 
     const imageRowsHtml = imageLoras.map(l => `
         <div class="lora-row image-lora-row" data-lora-row="image">
@@ -292,8 +292,10 @@ SB.renderEntityEditor = function (type, title, subtitle) {
 
     const wanRowsHtml = wanLoras.map(l => `
         <div class="lora-row wan-lora-row" data-lora-row="wan">
-            <input type="text" data-role="lora-path" placeholder="WAN LoRA name or path" value="${esc(l.path || "")}">
-            <input type="number" step="0.05" min="0" max="2" data-role="lora-strength" placeholder="Strength" value="${(l.strength != null && l.strength !== "") ? esc(String(l.strength)) : ""}">
+            <input type="text" data-role="lora-path-high" placeholder="High-noise LoRA" value="${esc(l.highPath || l.path || "")}">
+            <input type="number" step="0.05" min="0" max="2" data-role="lora-strength-high" placeholder="Str" value="${esc(SB._wanLoraStrengthVal(l, "high"))}">
+            <input type="text" data-role="lora-path-low" placeholder="Low-noise LoRA" value="${esc(l.lowPath || "")}">
+            <input type="number" step="0.05" min="0" max="2" data-role="lora-strength-low" placeholder="Str" value="${esc(SB._wanLoraStrengthVal(l, "low"))}">
             <label style="font-size:0.72rem;display:flex;align-items:center;gap:0.25rem;">
                 <input type="checkbox" data-role="wan-lowmem" ${l.lowmem ? "checked" : ""}>lowmem
             </label>

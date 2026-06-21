@@ -171,13 +171,18 @@ async def api_refine_step2(request: Request):
         # Set the latent filename for step 2's LoadLatent node
         params.latent_filename = uploaded_name
 
+        # Resolve the arch-specific secondpass workflow (mirrors the firstpass
+        # selection). Illustrious/SDXL → "image_second" (no suffix).
+        _ARCH_SUFFIX = {"flux": "_flux", "anima": "_anima", "z-image": "_zimage"}
+        second_stage = "image_second" + _ARCH_SUFFIX.get(params.model_arch or "", "")
+
         # Queue step 2
         try:
-            graph = load_workflow("image_second")
+            graph = load_workflow(second_stage)
         except Exception as e:
             return JSONResponse({"error": f"Failed to load step 2 workflow: {e}"}, status_code=500)
 
-        apply_param_map(graph, "image_second", params)
+        apply_param_map(graph, second_stage, params)
 
         try:
             qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id, preview_method=preview_method)
