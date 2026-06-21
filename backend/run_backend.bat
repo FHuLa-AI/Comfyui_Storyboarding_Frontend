@@ -14,7 +14,7 @@ set "VENV_PY=%~dp0..\.venv\Scripts\python.exe"
 if not exist "%VENV_PY%" (
     echo.
     echo ===== .venv Python not found at "%VENV_PY%" =====
-    echo Create it and install deps from G:\StoryBoard:
+    echo Create it and install deps from root folder:
     echo     python -m venv .venv
     echo     .venv\Scripts\python -m pip install -r backend\requirements.txt
     pause
