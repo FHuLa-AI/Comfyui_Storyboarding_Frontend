@@ -1,5 +1,5 @@
 # SB Studio (StoryBoard)
-
+# EARLY WIP EXPECT ANYTHING TO CHANGE/BREAK
 A local-first studio for building AI-generated visual stories. Define reusable **entities** (styles, characters, locations, actions), develop characters with A-Poses, reference sheets, multi-view contact sheets and animated **showcase videos**, then compose everything into **storyboard shots** with multi-step image refinement, video generation, image editing, and Ren'Py visual-novel export — all driven by [ComfyUI](https://github.com/comfyanonymous/ComfyUI).
 
 ---
