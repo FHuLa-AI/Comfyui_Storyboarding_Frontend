@@ -39,7 +39,6 @@ A character opens into a three-tab panel: **Showcase · Ref Sheet · Training**.
 - **Ren'Py export** — emit a `.rpy` script with assets organized into backgrounds / character sprites / CG scenes.
 
 ### Platform
-- **Universal job resume** — every in-flight generation (image, refine 2/3, video, transition, WAN-SVI, LTX chain, edits, A-Pose, char-views, ref-sheet, showcase) survives a page refresh: the floating mini-preview reappears and animates, clicking it navigates back to the right view, and the result saves to the right place on completion. Showcase passes reconnect by polling history (their WS completion is unreliable across multi-sampler passes).
 - **Real-time preview** — a backend-proxied ComfyUI WebSocket streams progress and preview frames; animated previews loop.
 - **Unified asset registry** — all generated media tracked in one project-scoped registry with Ren'Py-aware metadata.
 - **Local-first storage** — everything persists in the browser via `SB.db` (IndexedDB), no account or cloud.
