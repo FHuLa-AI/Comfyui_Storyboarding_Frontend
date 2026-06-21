@@ -23,7 +23,7 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from app.config import WORKFLOW_FILES, VIDEO_DEFAULTS, PROMPT_DEFAULTS, WAN_SVI_DEFAULTS
+from app.config import WORKFLOW_FILES, VIDEO_DEFAULTS, PROMPT_DEFAULTS, SHOWCASE_DEFAULTS, SHOWCASE_CHUNK_FRAMES, SHOWCASE_CHUNK_LENGTH
 from app.models import VideoParams, PromptGenParams
 from app.workflow import load_workflow, apply_param_map
 from app.comfy_client import queue_prompt
@@ -34,6 +34,11 @@ from app.ltx_chain_builder import build_ltx_chain, LTX_CHAIN_DEFAULTS
 
 router = APIRouter()
 
+# Max value for randomized generation seeds. The rgthree "Seed" node (e.g. 1884
+# in the WAN graphs) rejects values above 2**50 (1125899906842624), so cap all
+# randomized seeds there — well within every sampler's accepted range.
+_SEED_MAX = 2**50 - 1
+
 
 async def _upload_image_to_input(client: httpx.AsyncClient, comfyui_url: str,
                                   image_url: str) -> str:
@@ -42,6 +47,21 @@ async def _upload_image_to_input(client: httpx.AsyncClient, comfyui_url: str,
     ComfyUI input/ so LoadImage can reference it by filename.
     Returns the uploaded filename.
     """
+    # data: URL (e.g. a client-side canvas composite like the contact sheet) —
+    # decode and upload its bytes straight to input/.
+    if image_url.startswith("data:"):
+        import base64
+        header, _, b64 = image_url.partition(",")
+        content = base64.b64decode(b64)
+        ext = ".jpg" if ("jpeg" in header or "jpg" in header) else ".png"
+        filename = f"SB_video_input_{uuid.uuid4().hex[:8]}{ext}"
+        ct = "image/jpeg" if ext == ".jpg" else "image/png"
+        files = {"image": (filename, content, ct)}
+        up = await client.post(f"{comfyui_url}/upload/image",
+                               files=files, data={"overwrite": "true"}, timeout=60)
+        up.raise_for_status()
+        return up.json().get("name", filename)
+
     # If it's a /view path, prepend the ComfyUI base URL
     if image_url.startswith("/view"):
         dl_url = f"{comfyui_url}{image_url}"
@@ -67,6 +87,63 @@ async def _upload_image_to_input(client: httpx.AsyncClient, comfyui_url: str,
     up.raise_for_status()
     result = up.json()
     return result.get("name", filename)
+
+
+async def _upload_video_to_input(client: httpx.AsyncClient, comfyui_url: str,
+                                 video_url: str) -> str:
+    """
+    Download a video from ComfyUI /view (output) and re-upload to ComfyUI input/
+    so VHS_LoadVideo can reference it by filename. ComfyUI's /upload/image
+    endpoint stores any uploaded file in input/ regardless of extension, which is
+    how VHS picks up uploaded videos. Returns the uploaded filename.
+    """
+    if video_url.startswith("/view"):
+        dl_url = f"{comfyui_url}{video_url}"
+    elif video_url.startswith("http"):
+        dl_url = video_url
+    else:
+        # Already a filename in input/
+        return video_url
+
+    dl = await client.get(dl_url, timeout=300)
+    dl.raise_for_status()
+
+    filename = f"SB_showcase_lowres_{uuid.uuid4().hex[:8]}.mp4"
+    content_type = dl.headers.get("content-type", "video/mp4")
+    files = {"image": (filename, dl.content, content_type)}
+    data = {"overwrite": "true"}
+    up = await client.post(f"{comfyui_url}/upload/image", files=files, data=data, timeout=120)
+    up.raise_for_status()
+    result = up.json()
+    return result.get("name", filename)
+
+
+async def _upload_latent_to_input(client: httpx.AsyncClient, comfyui_url: str,
+                                  latent_ref: str) -> str:
+    """
+    Download a SaveLatent .latent from ComfyUI /view (output/latents) and
+    re-upload it to ComfyUI input/ so LoadLatent can reference it by filename.
+    ComfyUI's /upload/image endpoint stores any uploaded file in input/
+    regardless of extension. Accepts a /view URL, a full http URL, or a bare
+    filename (already in input/). Returns the uploaded filename.
+    """
+    if latent_ref.startswith("/view"):
+        dl_url = f"{comfyui_url}{latent_ref}"
+    elif latent_ref.startswith("http"):
+        dl_url = latent_ref
+    else:
+        # Already a filename in input/
+        return latent_ref
+
+    dl = await client.get(dl_url, timeout=120)
+    dl.raise_for_status()
+
+    filename = f"SB_svi_prev_{uuid.uuid4().hex[:8]}.latent"
+    files = {"image": (filename, dl.content, "application/octet-stream")}
+    data = {"overwrite": "true"}
+    up = await client.post(f"{comfyui_url}/upload/image", files=files, data=data, timeout=120)
+    up.raise_for_status()
+    return up.json().get("name", filename)
 
 
 @router.post("/api/video/prompt")
@@ -113,13 +190,15 @@ async def api_video_prompt(request: Request):
         if body.get(key):
             params_dict[key] = body[key]
 
-    # Handle seed: Ollama doesn't accept -1; disable seed when random
+    # Handle seed: Ollama doesn't accept -1. When random is requested, pick a
+    # fresh random seed each call (disabling the seed is unreliable — many
+    # Ollama setups treat a missing/0 seed as deterministic, which makes a
+    # failing prompt fail identically every time). Keep enable_seed on so the
+    # randomized value is actually used.
     seed_val = params_dict.get("ollama_seed", -1)
     if seed_val is None or seed_val < 0:
-        params_dict["ollama_seed"] = 0
-        params_dict["ollama_enable_seed"] = False
-    else:
-        params_dict["ollama_enable_seed"] = True
+        params_dict["ollama_seed"] = random.randint(0, 2**31 - 1)
+    params_dict["ollama_enable_seed"] = True
 
     params = PromptGenParams(**params_dict)
 
@@ -196,7 +275,7 @@ async def api_video_single(request: Request):
     # RandomNoise nodes require seed >= 0; generate random if -1 or negative
     seed = params_dict.get("seed", -1)
     if seed is None or seed < 0:
-        params_dict["seed"] = random.randint(0, 2**53)
+        params_dict["seed"] = random.randint(0, _SEED_MAX)
 
     params = VideoParams(**params_dict)
 
@@ -277,7 +356,7 @@ async def api_video_transition(request: Request):
     # RandomNoise nodes require seed >= 0
     seed = params_dict.get("seed", -1)
     if seed is None or seed < 0:
-        params_dict["seed"] = random.randint(0, 2**53)
+        params_dict["seed"] = random.randint(0, _SEED_MAX)
 
     params = VideoParams(**params_dict)
 
@@ -333,6 +412,8 @@ async def api_wan_svi_chain(request: Request):
         "single_shot_mode": str?,        // null | "first_frame" | "last_frame"
         "seed": int?,
         "segment_index": int?,           // Which segment to queue (default 0)
+        "prev_latent": str?,             // Prev segment SaveLatent (/view URL or filename); required for segment_index >= 1
+        "prev_video": str?,              // Prev segment combined video (/view URL or filename); required for segment_index >= 1
         "uploaded_filenames": [str, ...]?,  // Re-use filenames from prior segment call
         "segment_lengths": [int, ...]?,
         "megapixels": float?,
@@ -350,8 +431,11 @@ async def api_wan_svi_chain(request: Request):
 
     Returns: {
         stage, prompt_id, client_id, segment_index, num_segments,
-        uploaded_filenames, output_node
+        uploaded_filenames, output_node, combined_node, latent_node
     }
+    combined_node is "30" for segment 0 (own clip) and "2326" for chain
+    segments (grown combined clip); latent_node "2319" is the SaveLatent whose
+    filename should be fed back as prev_latent for the next segment.
     """
     body = await request.json()
     comfyui_url = comfyui_from_header(request)
@@ -392,10 +476,24 @@ async def api_wan_svi_chain(request: Request):
     # Handle seed
     seed = body.get("seed", -1)
     if seed is None or seed < 0:
-        seed = random.randint(0, 2**53)
+        seed = random.randint(0, _SEED_MAX)
 
     negative_prompt = body.get("negative_prompt", None)
     segment_lengths = body.get("segment_lengths", None)
+
+    # BranchingWildcardNode inputs (per-tag high/low WAN LoRA resolution).
+    wildcard = {
+        "path": body.get("wildcard_path", ""),
+        "mapping": body.get("wildcard_mapping", ""),
+        "lora_mapping_high": body.get("lora_mapping_high", ""),
+        "lora_mapping_low": body.get("lora_mapping_low", ""),
+    }
+
+    # Previous-segment artifacts (chain segments, segment_index >= 1): the prior
+    # call's SaveLatent file (node 2319) and combined video (node 2326, or 30 on
+    # segment 0). Each is a /view URL or filename; re-uploaded to input/ below.
+    prev_latent = body.get("prev_latent", None)
+    prev_video = body.get("prev_video", None)
 
     async with httpx.AsyncClient() as client:
         # Re-use uploaded filenames from prior segment call, or upload now
@@ -410,7 +508,27 @@ async def api_wan_svi_chain(request: Request):
                 return JSONResponse({"error": f"Failed to upload images: {e}"},
                                     status_code=500)
 
-        # Build all segment workflows (pure computation, fast)
+        # Chain segments (>= 1): bring the previous segment's latent + combined
+        # video into ComfyUI input/ so LoadLatent (2322) and VHS_LoadVideo (2325)
+        # can reference them by filename.
+        prev_latent_name = None
+        prev_video_name = None
+        if segment_index >= 1:
+            if not prev_latent or not prev_video:
+                return JSONResponse(
+                    {"error": "prev_latent and prev_video are required for segment_index >= 1"},
+                    status_code=400)
+            try:
+                prev_latent_name = await _upload_latent_to_input(client, comfyui_url, prev_latent)
+                prev_video_name = await _upload_video_to_input(client, comfyui_url, prev_video)
+            except Exception as e:
+                return JSONResponse(
+                    {"error": f"Failed to upload previous-segment artifacts: {e}"},
+                    status_code=500)
+
+        # Build the requested segment's workflow (pure computation, fast).
+        # segment 0 → Gen-2 base graph; segment >= 1 → Gen-3 chain graph that
+        # continues from prev_latent + prev_video.
         try:
             workflows = build_segment_workflows(
                 shot_filenames=uploaded_filenames,
@@ -420,32 +538,42 @@ async def api_wan_svi_chain(request: Request):
                 settings=settings if settings else None,
                 single_shot_mode=single_shot_mode,
                 segment_lengths=segment_lengths,
+                wildcard=wildcard,
+                segment_index=segment_index,
+                prev_latent=prev_latent_name,
+                prev_video=prev_video_name,
             )
         except Exception as e:
             return JSONResponse({"error": f"Failed to build SVI segment workflow: {e}"},
                                 status_code=500)
 
-        num_segments = len(workflows)
-        if segment_index >= num_segments:
-            return JSONResponse(
-                {"error": f"segment_index {segment_index} out of range (have {num_segments} segments)"},
-                status_code=400)
+        # build_segment_workflows returns exactly the requested segment's graph.
+        graph = workflows[0]
 
-        # Queue the requested segment
-        graph = workflows[segment_index]
+        # Queue it. animated_preview=True sets the VHS WrappedPreviewer flag so
+        # the WAN sampler streams every decoded frame per step (animated
+        # in-progress preview) instead of a single static latent preview —
+        # matching the showcase WAN passes.
         try:
-            qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id, preview_method=preview_method)
+            qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id, preview_method=preview_method, animated_preview=True)
         except httpx.HTTPError as e:
             return JSONResponse({"error": f"ComfyUI error: {e}"}, status_code=502)
 
+    # Segment 0 (Gen-2) emits its own clip on node 30; chain segments (Gen-3)
+    # emit the grown combined clip on node 2326. Both SaveLatent on node 2319 —
+    # feed that filename back as prev_latent for the next segment.
+    is_chain = segment_index >= 1
+    combined_node = "2326" if is_chain else "30"
     return {
-        "stage": "wan_svi_segment",
+        "stage": "wan_svi_chain_segment" if is_chain else "wan_svi_segment",
         "prompt_id": qr["prompt_id"],
         "client_id": qr["client_id"],
         "segment_index": segment_index,
-        "num_segments": num_segments,
+        "num_segments": len(workflows),
         "uploaded_filenames": uploaded_filenames,
-        "output_node": "video_output",
+        "output_node": combined_node,    # back-compat: primary video output node
+        "combined_node": combined_node,  # grown combined clip (own clip on seg 0)
+        "latent_node": "2319",           # SaveLatent — feed back as prev_latent
     }
 
 
@@ -504,7 +632,7 @@ async def api_ltx_chain(request: Request):
     # Handle seed
     seed = body.get("seed", -1)
     if seed is None or seed < 0:
-        seed = random.randint(0, 2**53)
+        seed = random.randint(0, _SEED_MAX)
 
     negative_prompt = body.get("negative_prompt", None)
     segment_lengths = body.get("segment_lengths", None)
@@ -548,4 +676,149 @@ async def api_ltx_chain(request: Request):
         "num_shots": len(shot_urls),
         "total_frames": sum(segment_lengths) if segment_lengths else None,
         "output_node": "75",
+    }
+
+
+# ── Character showcase (two-stage WAN pipeline) ─────────────────────────────
+#
+# The frontend drives the two passes (like the image first→second flow):
+#   1. POST /api/video/showcase/pass1 with the multiview contact-sheet image +
+#      prompt → low-res 257-frame video (output node 96).
+#   2. After pass 1 completes, the frontend reads the output video URL and calls
+#      POST /api/video/showcase/pass2 with that video + the same sheet + prompt →
+#      split/upscale/refine/RIFE/RTX final video (output node 883).
+
+@router.post("/api/video/showcase/pass1")
+async def api_showcase_pass1(request: Request):
+    """
+    Showcase pass 1 — generate the low-res 257-frame video from a multiview
+    contact sheet. Returns immediately; the frontend tracks via WebSocket.
+
+    Body: {
+        "image_url": str,          // contact-sheet image (/view URL or filename)
+        "positive_prompt": str,    // assembled showcase prompt
+        "negative_prompt": str?,
+        "seed": int?
+    }
+    """
+    body = await request.json()
+    comfyui_url = comfyui_from_header(request)
+    shared_client_id = client_id_from_header(request)
+    preview_method = preview_method_from_header(request)
+    image_url = body.get("image_url")
+    positive_prompt = body.get("positive_prompt", "")
+
+    if not image_url:
+        return JSONResponse({"error": "image_url is required"}, status_code=400)
+    if not positive_prompt.strip():
+        return JSONResponse({"error": "positive_prompt is required"}, status_code=400)
+
+    seed = body.get("seed", SHOWCASE_DEFAULTS["seed"])
+    if seed is None or seed < 0:
+        seed = random.randint(0, _SEED_MAX)
+
+    params = {
+        "positive_prompt": positive_prompt,
+        "negative_prompt": body.get("negative_prompt") or SHOWCASE_DEFAULTS["negative_prompt"],
+        "seed": seed,
+    }
+
+    async with httpx.AsyncClient() as client:
+        try:
+            params["source_image"] = await _upload_image_to_input(client, comfyui_url, image_url)
+        except Exception as e:
+            return JSONResponse({"error": f"Failed to upload image: {e}"}, status_code=500)
+
+        try:
+            graph = load_workflow("showcase_first")
+        except Exception as e:
+            return JSONResponse({"error": f"Failed to load showcase_first workflow: {e}"},
+                                status_code=500)
+
+        apply_param_map(graph, "showcase_first", params)
+
+        try:
+            qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id, preview_method=preview_method, animated_preview=True)
+        except httpx.HTTPError as e:
+            return JSONResponse({"error": f"ComfyUI error: {e}"}, status_code=502)
+
+    return {
+        "stage": "showcase_first",
+        "prompt_id": qr["prompt_id"],
+        "client_id": qr["client_id"],
+        "seed": seed,
+        "output_node": "96",
+    }
+
+
+@router.post("/api/video/showcase/pass2")
+async def api_showcase_pass2(request: Request):
+    """
+    Showcase pass 2 — take the low-res video from pass 1 plus the contact sheet
+    and produce the final split/upscale/refine/RTX video. Returns immediately.
+
+    Body: {
+        "image_url": str,          // same contact-sheet image
+        "video_url": str,          // pass-1 output video (/view URL)
+        "positive_prompt": str,    // same showcase prompt as pass 1
+        "negative_prompt": str?,
+        "seed": int?
+    }
+    """
+    body = await request.json()
+    comfyui_url = comfyui_from_header(request)
+    shared_client_id = client_id_from_header(request)
+    preview_method = preview_method_from_header(request)
+    image_url = body.get("image_url")
+    video_url = body.get("video_url")
+    positive_prompt = body.get("positive_prompt", "")
+
+    if not image_url or not video_url:
+        return JSONResponse({"error": "image_url and video_url are required"}, status_code=400)
+    if not positive_prompt.strip():
+        return JSONResponse({"error": "positive_prompt is required"}, status_code=400)
+
+    seed = body.get("seed", SHOWCASE_DEFAULTS["seed"])
+    if seed is None or seed < 0:
+        seed = random.randint(0, _SEED_MAX)
+
+    params = {
+        "positive_prompt": positive_prompt,
+        "negative_prompt": body.get("negative_prompt") or SHOWCASE_DEFAULTS["negative_prompt"],
+        "seed": seed,
+        # Restore the per-chunk frame count the original workflow computed from
+        # the frame count via a math-node chain ((frames-1)//4); that chain was
+        # lost when the workflow was split, leaving frames_per_batch wired to the
+        # 257 total, which made FL_VideoBatchSplitter expect 257*4=1028 frames.
+        "chunk_frames": SHOWCASE_CHUNK_FRAMES,
+        # WanImageToVideo conditioning length per chunk (chunk + inserted anchor).
+        "chunk_length": SHOWCASE_CHUNK_LENGTH,
+    }
+
+    async with httpx.AsyncClient() as client:
+        try:
+            params["source_image"] = await _upload_image_to_input(client, comfyui_url, image_url)
+            params["input_video"] = await _upload_video_to_input(client, comfyui_url, video_url)
+        except Exception as e:
+            return JSONResponse({"error": f"Failed to upload inputs: {e}"}, status_code=500)
+
+        try:
+            graph = load_workflow("showcase_second")
+        except Exception as e:
+            return JSONResponse({"error": f"Failed to load showcase_second workflow: {e}"},
+                                status_code=500)
+
+        apply_param_map(graph, "showcase_second", params)
+
+        try:
+            qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id, preview_method=preview_method, animated_preview=True)
+        except httpx.HTTPError as e:
+            return JSONResponse({"error": f"ComfyUI error: {e}"}, status_code=502)
+
+    return {
+        "stage": "showcase_second",
+        "prompt_id": qr["prompt_id"],
+        "client_id": qr["client_id"],
+        "seed": seed,
+        "output_node": "883",
     }

@@ -414,9 +414,9 @@ SB.SETTINGS_DEFAULTS = {
     // Wan SVI chain defaults
     wanSeed:               -1,
     wanMegapixels:         0.5,
-    wanLength:             41,
-    wanHighSteps:          1,
-    wanLowSteps:           3,
+    wanLength:             81,
+    wanHighSteps:          4,
+    wanLowSteps:           4,
     wanCfg:                1,
     wanMotionLatentCount:  1,
     wanSlotsToCut:         1,

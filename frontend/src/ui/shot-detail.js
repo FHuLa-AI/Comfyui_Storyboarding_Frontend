@@ -49,6 +49,16 @@ SB._showShotDetail = function (shotIdx) {
     var currentStepVideo = stepVideos[currentStep] || null;
 
     var hasImage = !!stepUrls[1];
+
+    // Video tab: base prompt is the combined desc2 descriptions of the shot's
+    // entities; each engine pre-fills its own editable prompt from it so the
+    // user can generate without running the LLM. The LLM button only refines it.
+    var baseVidPrompt = SB._buildVideoPrompt(shot);
+    var ltxPromptVal  = shot._generatedVideoPrompt || baseVidPrompt;
+    var wanPromptVal  = shot._wanSviPrompt || baseVidPrompt;
+    var wanFramesVal  = shot._wanSingleFrames || 81;
+    var videoEngine   = shot._videoEngine || "ltx";
+
     var detailHtml =
         '<div class="shot-detail-card">' +
             /* ---- Full-bleed image area ---- */
@@ -79,6 +89,8 @@ SB._showShotDetail = function (shotIdx) {
                     '</div>' +
                     '<div class="shot-video-progress-pct" id="shotVideoProgressPct"></div>' +
                 '</div>' +
+                /* ── Extend filmstrip takeover (covers the image area when open) ── */
+                '<div class="svi-filmstrip" id="shotSviFilmstrip" style="display:none;"></div>' +
                 /* ── Top-left: close + meta ── */
                 '<button class="shot-detail-close">&times;</button>' +
                 '<div class="shot-detail-meta-overlay">' +
@@ -93,7 +105,7 @@ SB._showShotDetail = function (shotIdx) {
                 '</div>' +
                 /* ── Top-right: tool tab icons ── */
                 '<div class="shot-detail-tabs">' +
-                    '<button class="shot-tab-btn" data-tab="video" title="Video (LTX)">' + SB.icon("video", 16) + '</button>' +
+                    '<button class="shot-tab-btn" data-tab="video" title="Video">' + SB.icon("video", 16) + '</button>' +
                     '<button class="shot-tab-btn" data-tab="edit" title="Edit">' + SB.icon("paintbrush", 16) + '</button>' +
                     '<button class="shot-tab-btn" data-tab="camera" title="3D Camera">' + SB.icon("camera", 16) + '</button>' +
                 '</div>' +
@@ -119,19 +131,43 @@ SB._showShotDetail = function (shotIdx) {
                     '<div class="shot-drawer-handle" id="shotDrawerHandle"></div>' +
                     /* ---- Video controls ---- */
                     '<div class="shot-tab-content" id="shotTabVideo" style="display:none;">' +
-                        '<label class="shot-field-label">Keywords</label>' +
-                        '<textarea id="shotVideoKeywords" rows="2" placeholder="Duration, theme, style, speech direction..."' + (!hasImage ? ' disabled' : '') + '>' + esc(shot._videoKeywords || SB._buildVideoKeywords(shot)) + '</textarea>' +
-                        '<div class="shot-field-row">' +
-                            '<button class="btn btn-primary btn-small" data-action="generate-prompt"' + (!hasImage ? ' disabled' : '') + '>' + SB.icon("wand", 14) + ' Prompt</button>' +
-                            '<span class="shot-video-status" id="shotVideoStatus"></span>' +
+                        /* Engine toggle: LTX vs WAN */
+                        '<div class="wan-engine-toggle shot-video-engine-toggle">' +
+                            '<button class="wan-engine-btn' + (videoEngine === "ltx" ? " wan-engine-btn--active" : "") + '" data-video-engine="ltx">LTX</button>' +
+                            '<button class="wan-engine-btn' + (videoEngine === "wan" ? " wan-engine-btn--active" : "") + '" data-video-engine="wan">WAN</button>' +
                         '</div>' +
-                        '<div class="shot-video-generated" id="shotVideoGenerated" style="display:none;">' +
-                            '<label class="shot-field-label">LTX Prompt <small>(edit if needed)</small></label>' +
-                            '<textarea id="shotVideoPromptText" rows="4"></textarea>' +
+                        /* ---- LTX engine ---- */
+                        '<div class="shot-video-ltx" id="shotVideoLtx"' + (videoEngine === "ltx" ? "" : ' style="display:none;"') + '>' +
+                            '<label class="shot-field-label">Keywords <small>(for LLM prompt)</small></label>' +
+                            '<textarea id="shotVideoKeywords" rows="2" placeholder="Duration, theme, style, speech direction..."' + (!hasImage ? ' disabled' : '') + '>' + esc(shot._videoKeywords || SB._buildVideoKeywords(shot)) + '</textarea>' +
                             '<div class="shot-field-row">' +
-                                '<button class="btn btn-primary btn-small" data-action="accept-generate">' + SB.icon("play", 14) + ' Video</button>' +
-                                '<button class="btn btn-ghost btn-small btn-icon" data-action="regenerate-prompt" title="Redo prompt">' + SB.icon("refresh-cw", 14) + '</button>' +
+                                '<button class="btn btn-ghost btn-small" data-action="generate-prompt"' + (!hasImage ? ' disabled' : '') + '>' + SB.icon("wand", 14) + ' Generate with LLM</button>' +
+                                '<span class="shot-video-status" id="shotVideoStatus"></span>' +
                             '</div>' +
+                            '<div class="shot-video-generated" id="shotVideoGenerated">' +
+                                '<label class="shot-field-label">LTX Prompt <small>(edit or write your own)</small></label>' +
+                                '<textarea id="shotVideoPromptText" rows="4"' + (!hasImage ? ' disabled' : '') + '>' + esc(ltxPromptVal) + '</textarea>' +
+                                '<div class="shot-field-row">' +
+                                    '<button class="btn btn-primary btn-small" data-action="accept-generate"' + (!hasImage ? ' disabled' : '') + '>' + SB.icon("play", 14) + ' Video</button>' +
+                                '</div>' +
+                            '</div>' +
+                        '</div>' +
+                        /* ---- WAN engine (wan_svi_segment) ---- */
+                        '<div class="shot-video-wan" id="shotVideoWan"' + (videoEngine === "wan" ? "" : ' style="display:none;"') + '>' +
+                            '<label class="shot-field-label">Keywords <small>(for LLM prompt)</small></label>' +
+                            '<textarea id="shotWanKeywords" rows="2" placeholder="Duration, theme, style, speech direction..."' + (!hasImage ? ' disabled' : '') + '>' + esc(shot._videoKeywords || SB._buildVideoKeywords(shot)) + '</textarea>' +
+                            '<div class="shot-field-row">' +
+                                '<button class="btn btn-ghost btn-small" data-action="wan-generate-prompt"' + (!hasImage ? ' disabled' : '') + '>' + SB.icon("wand", 14) + ' Generate with LLM</button>' +
+                                '<span class="shot-video-status" id="shotWanStatus"></span>' +
+                            '</div>' +
+                            '<label class="shot-field-label">WAN Prompt <small>(edit or write your own)</small></label>' +
+                            '<textarea id="shotWanPromptText" rows="4"' + (!hasImage ? ' disabled' : '') + '>' + esc(wanPromptVal) + '</textarea>' +
+                            '<div class="shot-field-row">' +
+                                '<label class="shot-field-label" style="margin:0 0.4rem 0 0;">Frames</label>' +
+                                '<input type="number" id="shotWanFrames" min="5" step="4" value="' + wanFramesVal + '"' + (!hasImage ? ' disabled' : '') + ' style="width:5rem;" />' +
+                                '<button class="btn btn-primary btn-small" data-action="wan-generate-video"' + (!hasImage ? ' disabled' : '') + '>' + SB.icon("play", 14) + ' Video</button>' +
+                            '</div>' +
+                            '<div class="shot-svi-extend" id="shotSviExtend"></div>' +
                         '</div>' +
                     '</div>' +
                     /* ---- Edit controls ---- */
@@ -253,13 +289,30 @@ SB._showShotDetail = function (shotIdx) {
         });
     }
 
-    // Wire two-step video generation
+    // ---- Wire video engine toggle (LTX / WAN) ----
+    var ltxPane = overlay.querySelector("#shotVideoLtx");
+    var wanPane = overlay.querySelector("#shotVideoWan");
+    overlay.querySelectorAll("[data-video-engine]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            var engine = btn.dataset.videoEngine;
+            overlay.querySelectorAll("[data-video-engine]").forEach(function (b) {
+                b.classList.toggle("wan-engine-btn--active", b === btn);
+            });
+            if (ltxPane) ltxPane.style.display = engine === "ltx" ? "" : "none";
+            if (wanPane) wanPane.style.display = engine === "wan" ? "" : "none";
+            shot._videoEngine = engine;
+            SB.saveStoryboardShots(SB.state.storyboardShots);
+        });
+    });
+
+    // ---- LTX: optional LLM prompt refinement (two-step) ----
     var genPromptBtn = overlay.querySelector('[data-action="generate-prompt"]');
     if (genPromptBtn && !genPromptBtn.disabled) {
         genPromptBtn.addEventListener("click", function () {
             SB._generateVideoPrompt(shotIdx, overlay);
         });
     }
+    // ---- LTX: generate video from the (editable, pre-filled) prompt ----
     var acceptBtn = overlay.querySelector('[data-action="accept-generate"]');
     if (acceptBtn) {
         acceptBtn.addEventListener("click", function () {
@@ -268,22 +321,35 @@ SB._showShotDetail = function (shotIdx) {
             SB._generateShotVideo(shotIdx, overlay, promptText);
         });
     }
-    var regenPromptBtn = overlay.querySelector('[data-action="regenerate-prompt"]');
-    if (regenPromptBtn) {
-        regenPromptBtn.addEventListener("click", function () {
-            overlay.querySelector("#shotVideoGenerated").style.display = "none";
-            SB._generateVideoPrompt(shotIdx, overlay);
+
+    // ---- WAN: optional LLM prompt refinement (reuses the same Ollama flow) ----
+    var wanGenPromptBtn = overlay.querySelector('[data-action="wan-generate-prompt"]');
+    if (wanGenPromptBtn && !wanGenPromptBtn.disabled) {
+        wanGenPromptBtn.addEventListener("click", function () {
+            SB._generateVideoPrompt(shotIdx, overlay, {
+                keywordsSel: "#shotWanKeywords",
+                statusSel: "#shotWanStatus",
+                btnSel: '[data-action="wan-generate-prompt"]',
+                promptSel: "#shotWanPromptText",
+                generatedSel: null,
+                storePromptKey: "_wanSviPrompt",
+            });
         });
     }
-    // If shot already has a stored generated prompt, show it
-    if (shot._generatedVideoPrompt) {
-        var genDiv = overlay.querySelector("#shotVideoGenerated");
-        var promptTA = overlay.querySelector("#shotVideoPromptText");
-        if (genDiv && promptTA) {
-            promptTA.value = shot._generatedVideoPrompt;
-            genDiv.style.display = "block";
-        }
+    // ---- WAN: generate video from the (editable, pre-filled) prompt ----
+    var wanGenVideoBtn = overlay.querySelector('[data-action="wan-generate-video"]');
+    if (wanGenVideoBtn) {
+        wanGenVideoBtn.addEventListener("click", function () {
+            var promptText = overlay.querySelector("#shotWanPromptText").value.trim();
+            if (!promptText) { alert("Prompt is empty."); return; }
+            var framesEl = overlay.querySelector("#shotWanFrames");
+            var frames = framesEl ? parseInt(framesEl.value, 10) : 81;
+            SB._generateShotWanVideo(shotIdx, overlay, promptText, frames);
+        });
     }
+
+    // ---- WAN: extend filmstrip launcher (opens the image-area filmstrip) ----
+    if (SB._renderSviExtendLauncher) SB._renderSviExtendLauncher(shotIdx, overlay);
 
     // ---- Wire media toggle (image ↔ video) ----
     var videoOverlay = overlay.querySelector("#shotImageVideo");
@@ -353,8 +419,10 @@ SB._showShotDetail = function (shotIdx) {
     }
 
     // Restore active job status if generation is in progress for this shot
+    // (covers both the LTX "video" job and the WAN single-shot "wan_svi" job).
     (function restoreActiveJob() {
-        var job = SB.jobs.getForShot(shotIdx, "video") || SB.activeJobs["shot:" + shotIdx + ":video"];
+        var job = SB.jobs.getForShot(shotIdx, "video") || SB.activeJobs["shot:" + shotIdx + ":video"] ||
+                  SB.jobs.getForShot(shotIdx, "wan_svi") || SB.activeJobs["shot:" + shotIdx + ":wan_svi"];
         if (!job) return;
 
         // Restore progress bar
@@ -362,7 +430,7 @@ SB._showShotDetail = function (shotIdx) {
         var progressFill = overlay.querySelector("#shotVideoProgressFill");
         var progressPct = overlay.querySelector("#shotVideoProgressPct");
         var progressLabel = overlay.querySelector("#shotVideoProgressLabel");
-        var statusEl = overlay.querySelector("#shotVideoStatus");
+        var statusEl = overlay.querySelector(job.type === "wan_svi" ? "#shotWanStatus" : "#shotVideoStatus");
         if (progressBar) progressBar.style.display = "";
         if (progressFill) progressFill.style.width = (job.percent || 0) + "%";
         if (progressPct) progressPct.textContent = (job.percent || 0) + "%";
@@ -383,7 +451,7 @@ SB._showShotDetail = function (shotIdx) {
         }
 
         // Disable action buttons while generating
-        overlay.querySelectorAll(".shot-video-prompt-actions button, .shot-video-generated button").forEach(function (b) { b.disabled = true; });
+        overlay.querySelectorAll(".shot-video-prompt-actions button, .shot-video-generated button, .shot-video-wan button").forEach(function (b) { b.disabled = true; });
     })();
 
     // Wire 3D Camera controls

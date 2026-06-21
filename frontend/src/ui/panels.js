@@ -179,12 +179,21 @@ SB._updateEntityForm = function (type, entityId) {
             var row = document.createElement("div");
             row.className = "lora-row " + rowClass;
             row.dataset.loraRow = rowClass.indexOf("image") >= 0 ? "image" : "wan";
-            var lowmemHtml = rowClass.indexOf("wan") >= 0
+            var isWan = rowClass.indexOf("wan") >= 0;
+            var lowmemHtml = isWan
                 ? '<label style="font-size:0.72rem;display:flex;align-items:center;gap:0.25rem;"><input type="checkbox" data-role="wan-lowmem" ' + (l.lowmem ? "checked" : "") + '>lowmem</label>'
                 : '';
+            // WAN rows take a high-noise + low-noise LoRA pair, each with its own
+            // path + strength; image rows take a single path + strength.
+            var rowBodyHtml = isWan
+                ? '<input type="text" data-role="lora-path-high" placeholder="High-noise LoRA" value="' + SB.escapeHtml(l.highPath || l.path || "") + '">' +
+                  '<input type="number" step="0.05" min="0" max="2" data-role="lora-strength-high" placeholder="Str" value="' + SB.escapeHtml(SB._wanLoraStrengthVal(l, "high")) + '">' +
+                  '<input type="text" data-role="lora-path-low" placeholder="Low-noise LoRA" value="' + SB.escapeHtml(l.lowPath || "") + '">' +
+                  '<input type="number" step="0.05" min="0" max="2" data-role="lora-strength-low" placeholder="Str" value="' + SB.escapeHtml(SB._wanLoraStrengthVal(l, "low")) + '">'
+                : '<input type="text" data-role="lora-path" placeholder="LoRA path or name" value="' + SB.escapeHtml(l.path || "") + '">' +
+                  '<input type="number" step="0.05" min="0" max="2" data-role="lora-strength" placeholder="Strength" value="' + ((l.strength != null && l.strength !== "") ? SB.escapeHtml(String(l.strength)) : "") + '">';
             row.innerHTML =
-                '<input type="text" data-role="lora-path" placeholder="LoRA path or name" value="' + SB.escapeHtml(l.path || "") + '">' +
-                '<input type="number" step="0.05" min="0" max="2" data-role="lora-strength" placeholder="Strength" value="' + ((l.strength != null && l.strength !== "") ? SB.escapeHtml(String(l.strength)) : "") + '">' +
+                rowBodyHtml +
                 lowmemHtml +
                 '<button type="button" class="lora-remove-btn" data-action="remove-lora">&times;</button>';
             listEl.appendChild(row);

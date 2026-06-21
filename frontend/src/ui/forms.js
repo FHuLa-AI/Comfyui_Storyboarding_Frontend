@@ -21,12 +21,21 @@ SB.addImageLoraRow = function (container, initial) {
 SB.addWanLoraRow = function (container, initial) {
     initial = initial || null;
     const esc = SB.escapeHtml;
+    // High/low pair: WAN 2.2 uses separate high-noise and low-noise expert
+    // models, each taking its own matching LoRA + strength. Legacy single
+    // path/strength entries migrate into the high side.
+    const highPath = initial ? (initial.highPath || initial.path || "") : "";
+    const lowPath = initial ? (initial.lowPath || "") : "";
+    const highStr = SB._wanLoraStrengthVal(initial, "high");
+    const lowStr = SB._wanLoraStrengthVal(initial, "low");
     const row = document.createElement("div");
     row.className = "lora-row wan-lora-row";
     row.setAttribute("data-lora-row", "wan");
     row.innerHTML = `
-        <input type="text" data-role="lora-path" placeholder="WAN LoRA name or path" value="${initial && initial.path ? esc(initial.path) : ""}">
-        <input type="number" step="0.05" min="0" max="2" data-role="lora-strength" placeholder="Strength (e.g. 1.0)" value="${initial && (initial.strength || initial.strength === 0) ? esc(String(initial.strength)) : ""}">
+        <input type="text" data-role="lora-path-high" placeholder="High-noise LoRA" value="${esc(highPath)}">
+        <input type="number" step="0.05" min="0" max="2" data-role="lora-strength-high" placeholder="Str" value="${esc(highStr)}">
+        <input type="text" data-role="lora-path-low" placeholder="Low-noise LoRA" value="${esc(lowPath)}">
+        <input type="number" step="0.05" min="0" max="2" data-role="lora-strength-low" placeholder="Str" value="${esc(lowStr)}">
         <label style="font-size:0.72rem;display:flex;align-items:center;gap:0.25rem;">
             <input type="checkbox" data-role="wan-lowmem" ${initial && initial.lowmem ? "checked" : ""}>
             lowmem
@@ -37,12 +46,22 @@ SB.addWanLoraRow = function (container, initial) {
     SB.wireLoraRow(row, container);
 };
 
+// Resolve a WAN LoRA entry's per-side strength for display, falling back to the
+// legacy shared `strength` field, then to "" (placeholder shows the 1.0 default).
+SB._wanLoraStrengthVal = function (entry, side) {
+    if (!entry) return "";
+    var v = side === "low" ? entry.lowStrength : entry.highStrength;
+    if (v == null || v === "") v = entry.strength;
+    return (v == null || v === "") ? "" : String(v);
+};
+
 SB.wireLoraRow = function (row, container) {
     row.querySelector('[data-action="remove-lora"]').addEventListener("click", () => {
         const rows = container.querySelectorAll("[data-lora-row]");
         if (rows.length <= 1) {
-            row.querySelector('[data-role="lora-path"]').value = "";
-            row.querySelector('[data-role="lora-strength"]').value = "";
+            // Clear all path + strength inputs (image: lora-path/lora-strength;
+            // wan: lora-path-high/low + lora-strength-high/low)
+            row.querySelectorAll('[data-role^="lora-path"], [data-role^="lora-strength"]').forEach((i) => { i.value = ""; });
             const lowmem = row.querySelector('[data-role="wan-lowmem"]');
             if (lowmem) lowmem.checked = false;
         } else {
@@ -52,11 +71,14 @@ SB.wireLoraRow = function (row, container) {
 };
 
 SB.collectLorasFromForm = function (form) {
+    // Only styles use the flat top-level LoRA lists; other entity types keep
+    // LoRAs inside their per-arch render profiles (see _collectProfilesFromForm),
+    // so these containers may be absent — guard against null.
     const imgList = form.querySelector('[data-lora-list="image"]');
     const wanList = form.querySelector('[data-lora-list="wan"]');
 
-    const imageRows = Array.from(imgList.querySelectorAll('[data-lora-row="image"]'));
-    const wanRows   = Array.from(wanList.querySelectorAll('[data-lora-row="wan"]'));
+    const imageRows = imgList ? Array.from(imgList.querySelectorAll('[data-lora-row="image"]')) : [];
+    const wanRows   = wanList ? Array.from(wanList.querySelectorAll('[data-lora-row="wan"]')) : [];
 
     const imageLoras = imageRows.map(row => {
         const path = row.querySelector('[data-role="lora-path"]').value.trim();
@@ -67,14 +89,23 @@ SB.collectLorasFromForm = function (form) {
         return { id: `imglora_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,6)}`, path, strength };
     }).filter(Boolean);
 
+    const parseStrength = (str) => {
+        if (!str || str.trim() === "") return 1.0;
+        const p = parseFloat(str.trim());
+        return isNaN(p) ? 1.0 : p;
+    };
+    const rowVal = (row, role) => { const el = row.querySelector(`[data-role="${role}"]`); return el ? el.value : ""; };
+
     const wanLoras = wanRows.map(row => {
-        const path = row.querySelector('[data-role="lora-path"]').value.trim();
-        const strengthStr = row.querySelector('[data-role="lora-strength"]').value.trim();
-        if (!path) return null;
-        let strength = 1.0;
-        if (strengthStr !== "") { const p = parseFloat(strengthStr); strength = isNaN(p) ? 1.0 : p; }
+        // Back-compat: an old single-path/strength row lands in the high side.
+        const legacyStr = rowVal(row, "lora-strength");
+        const highPath = (rowVal(row, "lora-path-high") || rowVal(row, "lora-path")).trim();
+        const lowPath = rowVal(row, "lora-path-low").trim();
+        if (!highPath && !lowPath) return null;
+        const highStrength = parseStrength(rowVal(row, "lora-strength-high") || legacyStr);
+        const lowStrength = parseStrength(rowVal(row, "lora-strength-low") || legacyStr);
         const lowmemInput = row.querySelector('[data-role="wan-lowmem"]');
-        return { id: `wanlora_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,6)}`, path, strength, lowmem: lowmemInput ? !!lowmemInput.checked : false };
+        return { id: `wanlora_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,6)}`, highPath, lowPath, highStrength, lowStrength, lowmem: lowmemInput ? !!lowmemInput.checked : false };
     }).filter(Boolean);
 
     return { imageLoras, wanLoras };

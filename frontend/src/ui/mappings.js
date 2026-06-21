@@ -130,7 +130,13 @@ SB.buildImageLoraMapping = function (libs) {
     return lines.join("\n");
 };
 
-SB.buildWanLoraMapping = function (libs) {
+// WAN LoRAs are stored as high/low pairs (WAN 2.2 high-noise + low-noise expert
+// models each take their own LoRA). `noise` selects which side to emit:
+//   "high" → l.highPath (legacy single-path entries fall back here)
+//   "low"  → l.lowPath
+// Default is "high" so existing callers keep working.
+SB.buildWanLoraMapping = function (libs, noise) {
+    noise = noise === "low" ? "low" : "high";
     const allEntities = [].concat(libs.styles||[]).concat(libs.characters||[]).concat(libs.locations||[]).concat(libs.actions||[]);
     const lines = [];
 
@@ -140,10 +146,13 @@ SB.buildWanLoraMapping = function (libs) {
         const list = Array.isArray(ent.wanLoras) ? ent.wanLoras : [];
         if (!list.length) return;
         const parts = list.map(l => {
-            if (!l || !l.path) return null;
-            const strength = (l.strength == null || l.strength === "") ? 1.0 : l.strength;
+            if (!l) return null;
+            const path = noise === "low" ? (l.lowPath || "") : (l.highPath || l.path || "");
+            if (!path) return null;
+            let strength = noise === "low" ? l.lowStrength : l.highStrength;
+            if (strength == null || strength === "") strength = (l.strength == null || l.strength === "") ? 1.0 : l.strength;
             const lowmem = l.lowmem ? ":lowmem" : "";
-            return `${l.path}@${strength}${lowmem}`;
+            return `${path}@${strength}${lowmem}`;
         }).filter(Boolean);
         if (parts.length) lines.push(`${tag}:${parts.join(", ")}`);
     });
@@ -549,22 +558,39 @@ SB.buildWildcardPreviewSnippet = function (entity, type) {
     });
     if (!hasImgLora) lines.push("  // (no image LoRAs)");
 
-    // WAN LoRA mapping lines per entity
+    // WAN LoRA mapping lines per entity (high-noise + low-noise pair)
+    function wanTokens(ent, side) {
+        return ent.wanLoras.map(function (l) {
+            var path = side === "low" ? (l.lowPath || "") : (l.highPath || l.path || "");
+            if (!path) return null;
+            var str = side === "low" ? l.lowStrength : l.highStrength;
+            if (str == null || str === "") str = l.strength;
+            var s = (str != null && str !== "") ? "@" + str : "";
+            var low = l.lowmem ? ":lowmem" : "";
+            return path + s + low;
+        }).filter(Boolean).join(", ");
+    }
     lines.push("");
-    lines.push("// lora_mapping (WAN) lines");
-    var hasWanLora = false;
+    lines.push("// lora_mapping HIGH (node 2313) lines");
+    var hasWanHigh = false;
     chain.forEach(function (ent) {
         if (ent.wanLoras && ent.wanLoras.length) {
-            hasWanLora = true;
-            var tokens = ent.wanLoras.map(function (l) {
-                var s = (l.strength || l.strength === 0) ? "@" + l.strength : "";
-                var low = l.lowmem ? ":lowmem" : "";
-                return l.path + s + low;
-            }).join(", ");
-            lines.push("  " + (ent.tag || "") + ": " + tokens);
+            var t = wanTokens(ent, "high");
+            if (t) { hasWanHigh = true; lines.push("  " + (ent.tag || "") + ": " + t); }
         }
     });
-    if (!hasWanLora) lines.push("  // (no WAN LoRAs)");
+    if (!hasWanHigh) lines.push("  // (no high-noise WAN LoRAs)");
+
+    lines.push("");
+    lines.push("// lora_mapping LOW (node 2314) lines");
+    var hasWanLow = false;
+    chain.forEach(function (ent) {
+        if (ent.wanLoras && ent.wanLoras.length) {
+            var t = wanTokens(ent, "low");
+            if (t) { hasWanLow = true; lines.push("  " + (ent.tag || "") + ": " + t); }
+        }
+    });
+    if (!hasWanLow) lines.push("  // (no low-noise WAN LoRAs)");
 
     // Resulting combined LoRA stacks
     lines.push("");
@@ -574,9 +600,17 @@ SB.buildWildcardPreviewSnippet = function (entity, type) {
         allImageLoras.forEach(function (l) { lines.push("  <lora:" + l.path + ":" + (l.strength || 1.0) + ">"); });
     } else { lines.push("  (none)"); }
 
-    lines.push("// wan_loras -> WANVIDLORA list");
+    lines.push("// wan_loras -> WANVIDLORA list (high / low)");
     if (allWanLoras.length) {
-        allWanLoras.forEach(function (l) { lines.push("  " + l.path + "@" + (l.strength || 1.0) + (l.lowmem ? " (lowmem)" : "")); });
+        allWanLoras.forEach(function (l) {
+            var hi = l.highPath || l.path || "";
+            var lo = l.lowPath || "";
+            var hs = (l.highStrength != null && l.highStrength !== "") ? l.highStrength : (l.strength || 1.0);
+            var ls = (l.lowStrength != null && l.lowStrength !== "") ? l.lowStrength : (l.strength || 1.0);
+            var lowmem = l.lowmem ? " (lowmem)" : "";
+            if (hi) lines.push("  high: " + hi + "@" + hs + lowmem);
+            if (lo) lines.push("  low:  " + lo + "@" + ls + lowmem);
+        });
     } else { lines.push("  (none)"); }
 
     return lines.map(esc).join("\n");
