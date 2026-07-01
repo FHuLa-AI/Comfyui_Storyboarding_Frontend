@@ -86,6 +86,27 @@ const histLatFallback = { raw: { "p": { outputs: { "2319": { result: [{ filename
 eq(SB._extractLatentUrl(histLatFallback, "p"),
    "/view?filename=z_00001_.latent&subfolder=latents&type=output", "latent via generic-key fallback");
 
+// ── _extractImageUrlFromNode ── (endframe SaveImage: 2324 seg0 / 2328 chain)
+const histImg = { raw: { "pid": { outputs: {
+    "2324": { images: [{ filename: "endframe_00001_.png", subfolder: "", type: "output" }] },
+    "2328": { images: [{ filename: "endframe_00007_.png", subfolder: "", type: "output" }] },
+} } } };
+eq(SB._extractImageUrlFromNode(histImg, "pid", "2324"),
+   "/view?filename=endframe_00001_.png&subfolder=&type=output", "endframe still from node 2324");
+eq(SB._extractImageUrlFromNode(histImg, "pid", "2328"),
+   "/view?filename=endframe_00007_.png&subfolder=&type=output", "endframe still from node 2328 (chain)");
+eq(SB._extractImageUrlFromNode(histImg, "pid", 2324),
+   "/view?filename=endframe_00001_.png&subfolder=&type=output", "numeric node id works");
+eq(SB._extractImageUrlFromNode(histImg, "pid", "9999"), null, "missing node -> null");
+eq(SB._extractImageUrlFromNode(null, "pid", "2324"), null, "null histData -> null");
+// fallback: an image under a generic key with an image extension
+const histImgFb = { raw: { "p": { outputs: { "2324": { result: [{ filename: "e.jpg", subfolder: "", type: "output" }] } } } } };
+eq(SB._extractImageUrlFromNode(histImgFb, "p", "2324"),
+   "/view?filename=e.jpg&subfolder=&type=output", "endframe via generic-key fallback");
+// a node with no image output -> null
+eq(SB._extractImageUrlFromNode({ raw: { "p": { outputs: { "2324": { text: ["nope"] } } } } }, "p", "2324"),
+   null, "node without image -> null");
+
 // ── report ──
 console.log(`\nextractChainOutputs: ${passed} passed, ${failures.length} failed`);
 failures.forEach((f) => console.log("  ✗ " + f));

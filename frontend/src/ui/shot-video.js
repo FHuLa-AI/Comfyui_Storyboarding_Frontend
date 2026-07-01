@@ -186,7 +186,9 @@ SB._generateVideoPrompt = async function (shotIdx, overlay, opts) {
     var shotBaseImg = SB._currentStepImage(shot);
     if (!shot || !shotBaseImg) { alert("Shot has no image."); return; }
 
-    var bestImg = SB._bestImage(shot);
+    // Vision reference for the prompt LLM: opts.imageUrl (e.g. the previous
+    // segment's extracted last frame) overrides the shot's own image.
+    var bestImg = (opts.imageUrl != null && opts.imageUrl !== "") ? opts.imageUrl : SB._bestImage(shot);
 
     var keywordsTA = overlay.querySelector(keywordsSel);
     var keywords = (opts.keywords != null) ? opts.keywords : (keywordsTA ? keywordsTA.value.trim() : "");
@@ -198,6 +200,9 @@ SB._generateVideoPrompt = async function (shotIdx, overlay, opts) {
     if (statusEl) statusEl.textContent = "";
 
     var vs = SB.loadSettings();
+    // System prompt: an explicit opts.systemPrompt (e.g. the WAN beats prompt) wins;
+    // otherwise default to the LTX engine prompt (blank = the workflow's built-in).
+    var sysPrompt = (opts.systemPrompt != null) ? opts.systemPrompt : SB._systemPromptForEngine("ltx", vs);
 
     try {
         var res = await fetch(apiBase + "/api/video/prompt", {
@@ -206,6 +211,7 @@ SB._generateVideoPrompt = async function (shotIdx, overlay, opts) {
             body: JSON.stringify({
                 image_url: bestImg,
                 keywords: keywords,
+                system_prompt: sysPrompt || undefined,
                 ollama_url: vs.ollamaUrl || undefined,
                 ollama_model: vs.ollamaModel || undefined,
                 ollama_seed: vs.ollamaSeed || 0,
@@ -645,11 +651,78 @@ SB._sviLeafOf = function (segs, id) {
     return node ? node.id : id;
 };
 
+// ---- Per-segment anchor + LLM-reference resolution (end-frame feature) ----
+// The SVI anchor (node 2315) is the identity/context reference for a segment. By
+// default it stays the shot's own image (no behaviour change); the user can point
+// a segment at a previous segment's extracted last frame via node.anchorSource (a
+// segId), or "initial" for the shot image. The LLM enhance reference (Phase B)
+// ALWAYS uses the PREVIOUS segment's last frame (independent of the anchor choice)
+// so the prompt model sees where the clip left off.
+
+// SVI anchor image for a node: base or "initial" -> the shot image; a segId whose
+// endFrameUrl exists -> that still; otherwise fall back to the shot image.
+SB._sviResolveAnchorImg = function (shot, segs, node) {
+    var shotImg = SB._currentStepImage(shot);
+    if (!node || node.base) return shotImg;
+    var src = node.anchorSource || "initial";
+    if (src && src !== "initial") {
+        var a = SB._sviById(segs, src);
+        if (a && a.endFrameUrl) return a.endFrameUrl;
+    }
+    return shotImg;
+};
+
+// LLM enhance reference for a node: ALWAYS the previous (parent) segment's last
+// frame, independent of the SVI anchor selection — so the generated beats continue
+// from where the last clip ended and the prompting stays consistent no matter which
+// image is chosen as the anchor. base / parent-not-yet-rendered -> the shot image.
+SB._sviResolveLlmRef = function (shot, segs, node) {
+    var shotImg = SB._currentStepImage(shot);
+    if (!node || node.base) return shotImg;
+    var p = node.parentId ? SB._sviById(segs, node.parentId) : null;
+    if (p && p.endFrameUrl) return p.endFrameUrl;
+    return shotImg;
+};
+
+// Pure: candidate anchor frames for the per-segment picker. Always offers the
+// "initial" shot frame, then each PRECEDING node in the active path that has a
+// rendered end frame (only those can show a thumbnail). Returns
+// [{ value, label, imgUrl }] — value is "initial" or a segId. `path` is the active
+// root->leaf array, `node` the one being edited, `shotImg` the shot's own image.
+// Exposed for testing.
+SB._buildAnchorCandidates = function (path, node, shotImg) {
+    var out = [{ value: "initial", label: "Initial", imgUrl: shotImg }];
+    for (var i = 0; i < path.length; i++) {
+        var n = path[i];
+        if (n.id === node.id) break;   // only PRECEDING nodes can supply an end frame
+        if (!n.endFrameUrl) continue;  // need a rendered frame to show a thumbnail
+        out.push({ value: n.id, label: n.base ? "Base end" : "Seg " + (i + 1) + " end", imgUrl: n.endFrameUrl });
+    }
+    return out;
+};
+
+// ---- Per-engine LLM system prompts (settings) ----
+// LTX keeps its built-in workflow prompt (blank setting = use node 6). WAN uses a
+// beat-structured prompt tuned for the SVI sampler; the default lives here and is
+// overridable via settings.wanSystemPrompt.
+SB.WAN_SYSTEM_PROMPT_DEFAULT = "Respond with a prompt split into 4 separate beats ensuring temporal consistency over a 5 second time-period. Then finish with a general description of the camera work and description of the style and details for the entire video. Strictly adhere to the example structure. Ensure that all keywords are incorporated. DO NOT mention or describe skin as shiny or glossy. DO NOT mention this rule in the output.\nexample output:\nBeat 1 (0-1.25 seconds): action + optional camera movement\nBeat 2 (1.25-2.5 seconds): action + optional camera movement\nBeat 3 (2.5-3.75 seconds): action + optional camera movement\nBeat 4 (3.75-5 seconds): action + optional camera movement\nCamera work: [description]\nStyle and details: [description]";
+
+// Resolve the LLM system prompt for an engine: "wan" -> setting or the WAN default;
+// "ltx" -> setting or "" (blank = the workflow's built-in node-6 prompt). An empty
+// string means "let the workflow default stand".
+SB._systemPromptForEngine = function (engine, settings) {
+    settings = settings || {};
+    if (engine === "wan") return settings.wanSystemPrompt || SB.WAN_SYSTEM_PROMPT_DEFAULT;
+    if (engine === "ltx") return settings.ltxSystemPrompt || "";
+    return "";
+};
+
 function _sviNode(props) {
     return Object.assign({
         id: SB._sviUid(), parentId: null, base: false,
         poseActionId: null, poseAncestors: null, prompt: "", promptAuto: true,
         frames: 33, status: "pending", clipUrl: null, combinedUrl: null, latentUrl: null,
+        endFrameUrl: null, anchorSource: "initial",
     }, props || {});
 }
 
@@ -1181,16 +1254,46 @@ SB._extractLatentUrl = function (histData, promptId, latentNode) {
     return null;
 };
 
-// Pull the three outputs a finished extend segment feeds forward: its own clip
+// Extract a SaveImage /view URL from ONE specific history node (the endframe
+// SaveImage: node 2324 for segment 0, 2328 for chain segments). SaveImage reports
+// its files under the "images" key. Returns null if the node produced no image.
+SB._extractImageUrlFromNode = function (histData, promptId, nodeId) {
+    var raw = (histData && histData.raw) || {};
+    var entry = raw[promptId] || {};
+    var outputs = entry.outputs || {};
+    var nodeOut = outputs[String(nodeId)];
+    if (!nodeOut || typeof nodeOut !== "object") return null;
+    var imgs = nodeOut.images || nodeOut.image || [];
+    if (!Array.isArray(imgs)) imgs = [imgs];
+    for (var i = 0; i < imgs.length; i++) {
+        var u = SB._viewUrlForFile(imgs[i]);
+        if (u) return u;
+    }
+    // Fallback: any array entry whose filename looks like an image.
+    for (var key in nodeOut) {
+        var a = nodeOut[key];
+        if (!Array.isArray(a)) continue;
+        for (var j = 0; j < a.length; j++) {
+            if (a[j] && a[j].filename && /\.(png|jpg|jpeg|webp)$/i.test(a[j].filename)) {
+                return SB._viewUrlForFile(a[j]);
+            }
+        }
+    }
+    return null;
+};
+
+// Pull the outputs a finished extend segment feeds forward: its own clip
 // (node 30), the grown combined clip (node 2326; for segment 0 the own clip IS
-// the combined), and the saved latent (node 2319).
+// the combined), the saved latent (node 2319), and the last-frame still
+// (SaveImage node 2324 seg 0 / 2328 chain) used as the next anchor + LLM reference.
 SB._extractSviSegmentOutputs = function (histData, promptId, segmentIndex) {
     var ownClip = SB._extractVideoUrlFromNode(histData, promptId, "30");
     var combined = (segmentIndex >= 1)
         ? SB._extractVideoUrlFromNode(histData, promptId, "2326")
         : ownClip;
     var latent = SB._extractLatentUrl(histData, promptId, "2319");
-    return { clipUrl: ownClip, combinedUrl: combined, latentUrl: latent };
+    var endFrame = SB._extractImageUrlFromNode(histData, promptId, segmentIndex >= 1 ? "2328" : "2324");
+    return { clipUrl: ownClip, combinedUrl: combined, latentUrl: latent, endFrameUrl: endFrame };
 };
 
 // ---- WAN SVI extend chain driver ----
@@ -1242,13 +1345,19 @@ SB._runSviExtendChain = function (shotIdx, opts) {
             return;
         }
 
-        SB._videoDimsFromImage(imgUrl, 1280, 720).then(function (dims) {
+        // Per-segment anchor (SVI reference): default is the shot image; a segment
+        // may point at a previous segment's extracted last frame. Only the shot-image
+        // anchor reuses the cached upload — a custom anchor must be uploaded fresh.
+        var segImg = SB._sviResolveAnchorImg(shot, segs, node) || imgUrl;
+        var isShotAnchor = (segImg === imgUrl);
+
+        SB._videoDimsFromImage(segImg, 1280, 720).then(function (dims) {
             var body = SB._buildSviSegmentBody({
-                imgUrl: imgUrl, prompt: node.prompt, frames: node.frames,
+                imgUrl: segImg, prompt: node.prompt, frames: node.frames,
                 segmentIndex: pos, dims: dims, vs: vs, wildcard: wildcard, prev: prev,
                 seed: node.seed,
             });
-            if (uploadedFilenames) body.uploaded_filenames = uploadedFilenames;
+            if (isShotAnchor && uploadedFilenames) body.uploaded_filenames = uploadedFilenames;
 
             node.status = "queuing";
             cb("onSegmentStart")(pos, node);
@@ -1260,7 +1369,7 @@ SB._runSviExtendChain = function (shotIdx, opts) {
             .then(function (r) {
                 if (!r.ok) throw new Error(r.data.error || "HTTP error");
                 var data = r.data;
-                if (!uploadedFilenames && data.uploaded_filenames) uploadedFilenames = data.uploaded_filenames;
+                if (isShotAnchor && !uploadedFilenames && data.uploaded_filenames) uploadedFilenames = data.uploaded_filenames;
                 node.status = "running";
                 node.promptId = data.prompt_id;
 
@@ -1281,6 +1390,7 @@ SB._runSviExtendChain = function (shotIdx, opts) {
                         node.clipUrl = outputs.clipUrl;
                         node.combinedUrl = outputs.combinedUrl;
                         node.latentUrl = outputs.latentUrl;
+                        node.endFrameUrl = outputs.endFrameUrl || node.endFrameUrl || null;
                         node.status = "done";
                         try { SB.saveStoryboardShots(SB.state.storyboardShots); } catch (e) {}
                         cb("onSegmentComplete")(pos, node, outputs);
@@ -1406,6 +1516,8 @@ SB._enhanceSviPrompt = function (shotIdx, overlay, node, cfg) {
     if (!kw) { alert(cfg.alertMsg); return; }
     SB._generateVideoPrompt(shotIdx, overlay, {
         keywords: kw,
+        imageUrl: cfg.imageUrl,
+        systemPrompt: cfg.systemPrompt,
         statusSel: "." + cfg.prefix + "-enh-status",
         btnSel: "." + cfg.prefix + "-enhance",
         promptSel: "." + cfg.prefix + "-prompt",
@@ -1418,10 +1530,15 @@ SB._enhanceSviPrompt = function (shotIdx, overlay, node, cfg) {
 // Segment Enhance: seeds from the segment's own Prompt text (or its pose desc2); does
 // NOT persist to shot-level fields (a segment's keywords/prompt are transient).
 SB._enhanceSviSegmentPrompt = function (shotIdx, overlay, node) {
+    var shot = SB.state.storyboardShots[shotIdx];
+    var segs = SB._ensureSviSegments(shot);
+    var refImg = SB._sviResolveLlmRef(shot, segs, node);
     SB._enhanceSviPrompt(shotIdx, overlay, node, {
         prefix: "svi-seg", kwSel: ".svi-seg-prompt",
         kw: function () { return SB._poseDesc2(SB.loadEntities("actions"), node.poseActionId); },
         label: "Enhance (LLM)", storePromptKey: null, keywordsStoreKey: null,
+        imageUrl: refImg,
+        systemPrompt: SB._systemPromptForEngine("wan", SB.loadSettings()),
         alertMsg: "Pick a pose or write a prompt to enhance.",
     });
 };
@@ -1434,6 +1551,7 @@ SB._enhanceSviBasePrompt = function (shotIdx, overlay, node) {
         prefix: "svi-base", kwSel: ".svi-base-keywords",
         kw: function () { return SB._buildVideoKeywords(shot); },
         label: "✦ Generate from keywords", storePromptKey: "_wanSviPrompt", keywordsStoreKey: "_videoKeywords",
+        systemPrompt: SB._systemPromptForEngine("wan", SB.loadSettings()),
         alertMsg: "Enter keywords to generate a prompt.",
     });
 };
@@ -1544,6 +1662,17 @@ SB._renderSviExtendEditor = function (shotIdx, overlay) {
             takePicker +
             '<label class="shot-field-label">Pose <small>(swaps the WAN LoRA)</small></label>' +
             '<select class="svi-seg-pose">' + SB._buildPoseSelectOptions(actions, sel.poseActionId) + '</select>' +
+            '<label class="shot-field-label">Anchor <small>(SVI reference — click to select · ⛶ full size)</small></label>' +
+            '<div class="svi-anchor-strip">' +
+                SB._buildAnchorCandidates(path, sel, SB._currentStepImage(shot)).map(function (c) {
+                    var on = (c.value === (sel.anchorSource || "initial"));
+                    return '<div class="svi-anchor-thumb' + (on ? ' svi-anchor-thumb--sel' : '') + '" data-anchor="' + esc(c.value) + '" title="' + esc(c.label) + '">' +
+                        '<img src="' + esc(SB.resolveImageUrl(c.imgUrl)) + '" alt="' + esc(c.label) + '" loading="lazy" />' +
+                        '<span class="svi-anchor-lab">' + esc(c.label) + '</span>' +
+                        '<button type="button" class="svi-anchor-zoom" data-anchor-zoom="' + esc(c.value) + '" title="View full size">⛶</button>' +
+                    '</div>';
+                }).join("") +
+            '</div>' +
             '<label class="shot-field-label">Prompt</label>' +
             '<textarea class="svi-seg-prompt" rows="2" placeholder="Prompt for this segment...">' + esc(sel.prompt || "") + '</textarea>' +
             '<div class="shot-field-row">' +
@@ -1712,6 +1841,23 @@ SB._renderSviExtendEditor = function (shotIdx, overlay) {
             if (sel.promptAuto !== false) { sel.prompt = SB._poseDesc2(actions, sel.poseActionId); sel.promptAuto = true; }
             save(); reRender();
         });
+        host.querySelectorAll(".svi-anchor-thumb[data-anchor]").forEach(function (t) {
+            t.addEventListener("click", function (e) {
+                if (e.target.closest(".svi-anchor-zoom")) return;  // zoom handled below
+                seg.fork();
+                sel.anchorSource = t.dataset.anchor || "initial";
+                save(); reRender();
+            });
+        });
+        host.querySelectorAll(".svi-anchor-zoom[data-anchor-zoom]").forEach(function (z) {
+            z.addEventListener("click", function (e) {
+                e.stopPropagation();
+                var cands = SB._buildAnchorCandidates(path, sel, SB._currentStepImage(shot));
+                var c = null;
+                for (var i = 0; i < cands.length; i++) { if (cands[i].value === z.dataset.anchorZoom) { c = cands[i]; break; } }
+                if (c && SB._showRefViewLightbox) SB._showRefViewLightbox(SB.resolveImageUrl(c.imgUrl), c.label, "anchor");
+            });
+        });
         var rmBtn = host.querySelector(".svi-seg-remove");
         if (rmBtn) rmBtn.addEventListener("click", function () { SB._removeSviSegment(shot, sel.id); shot._sviEditId = null; save(); reRender(); });
     }
@@ -1849,6 +1995,12 @@ SB._driveSviExtendChain = function (shotIdx, overlay, resumed) {
         else if (SB._openSviFilmstrip) { SB._openSviFilmstrip(shotIdx, ov); }  // resume → open it
     }
 
+    // Once the whole chain finishes (or errors), ignore any trailing preview
+    // events — a late VHS "executed" preview would otherwise re-create the
+    // .svi-fs-live overlay on top of the freshly-rendered combined-clip hero and
+    // sit there until the user navigates away and back.
+    var _finished = false;
+
     SB._startGenTracking("WAN SVI Extend", { source: "shot", shotIdx: shotIdx });
     SB._runSviExtendChain(shotIdx, {
         onSegmentStart: function (pos) {
@@ -1872,6 +2024,7 @@ SB._driveSviExtendChain = function (shotIdx, overlay, resumed) {
             } catch (e) {}
         },
         onPreview: function (pos, url, pv) {
+            if (_finished) return;  // chain done — drop trailing previews so they can't re-cover the hero
             SB._updateMiniPreviewImage(url, true);
             // VHS executed preview (already-animated gif/webp) — show directly.
             if (pv && pv.fromNode) {
@@ -1895,6 +2048,7 @@ SB._driveSviExtendChain = function (shotIdx, overlay, resumed) {
             if (_previewAnimator) { _previewAnimator.destroy(); _previewAnimator = null; }
         },
         onAllComplete: function (donePath) {
+            _finished = true;
             SB._endGenTracking();
             if (_previewAnimator) { _previewAnimator.destroy(); _previewAnimator = null; }
             // Attach the grown combined clip (deepest node with one) to the shot.
@@ -1925,6 +2079,7 @@ SB._driveSviExtendChain = function (shotIdx, overlay, resumed) {
             }
         },
         onError: function (pos, err) {
+            _finished = true;
             SB._endGenTracking();
             if (_previewAnimator) { _previewAnimator.destroy(); _previewAnimator = null; }
             _hideGenOverlays();
@@ -1955,6 +2110,7 @@ SB._sviResumeApply = function (shot, job, result) {
     node.clipUrl = outputs.clipUrl || videoFallback || node.clipUrl || null;
     node.combinedUrl = outputs.combinedUrl || videoFallback || node.combinedUrl || null;
     node.latentUrl = outputs.latentUrl || node.latentUrl || null;
+    node.endFrameUrl = outputs.endFrameUrl || node.endFrameUrl || null;
     node.status = "done";
     try { SB.saveStoryboardShots(SB.state.storyboardShots); } catch (e) {}
     var path = SB._sviActivePath(segs, shot._sviActiveLeafId);

@@ -116,6 +116,7 @@ def _configure_single(
     seed: int,
     wildcard: Optional[Dict[str, str]] = None,
     video_prefix: str = "SB_svi/segment_000",
+    endframe_int_node: Optional[str] = "2323",
 ) -> Dict[str, Any]:
     """Configure the single-shot SVIPro graph in-place and return it."""
     # Anchor image + output resolution
@@ -166,6 +167,12 @@ def _configure_single(
     _set(graph, "30", "crf", int(s["crf"]))
     _set(graph, "30", "filename_prefix", video_prefix)
 
+    # End-frame extraction: the ImageFromBatch+ node reads index = num_frames - 1
+    # (the last decoded frame) and SaveImage writes it. The Int feeding that index
+    # differs per template (base 2323 / chain 2329); pass None to skip.
+    if endframe_int_node:
+        _set(graph, endframe_int_node, "value", int(s["length"]) - 1)
+
     return graph
 
 
@@ -201,7 +208,8 @@ def _configure_chain_segment(
     # Shared single-shot configuration: anchor, prompts, samplers, wildcard,
     # models, and the own-clip output node 30 (this segment's standalone clip).
     _configure_single(graph, anchor_img=anchor_img, prompt=prompt, neg=neg,
-                      s=s, seed=seed, wildcard=wildcard, video_prefix=video_prefix)
+                      s=s, seed=seed, wildcard=wildcard, video_prefix=video_prefix,
+                      endframe_int_node="2329")
 
     # Continuity inputs from the previous segment.
     _set(graph, "2322", "latent", prev_latent)
