@@ -32,6 +32,7 @@ SB._showShotDetail = function (shotIdx) {
     var overlay = document.createElement("div");
     overlay.id = "shotDetailOverlay";
     overlay.className = "shot-detail-overlay";
+    overlay.dataset.shotIdx = shotIdx;  // lets a resumed SVI chain target the right detail
 
     // Steps data — read from shot.media map
     var media = shot.media || {};
@@ -55,8 +56,6 @@ SB._showShotDetail = function (shotIdx) {
     // user can generate without running the LLM. The LLM button only refines it.
     var baseVidPrompt = SB._buildVideoPrompt(shot);
     var ltxPromptVal  = shot._generatedVideoPrompt || baseVidPrompt;
-    var wanPromptVal  = shot._wanSviPrompt || baseVidPrompt;
-    var wanFramesVal  = shot._wanSingleFrames || 81;
     var videoEngine   = shot._videoEngine || "ltx";
 
     var detailHtml =
@@ -79,6 +78,9 @@ SB._showShotDetail = function (shotIdx) {
                         ? '<video src="' + esc(SB.resolveVideoUrl(currentStepVideo)) + '" controls loop></video>'
                         : '') +
                 '</div>' +
+                /* Full-cover sampler preview — used by the LTX generator (and as a
+                   fallback). WAN/SVI renders its live preview in the filmstrip hero
+                   (.svi-fs-live) instead. */
                 '<div class="shot-video-preview shot-image-video-preview" id="shotVideoPreview" style="display:none;">' +
                     '<img id="shotVideoPreviewImg" alt="Sampler preview" />' +
                 '</div>' +
@@ -153,21 +155,15 @@ SB._showShotDetail = function (shotIdx) {
                             '</div>' +
                         '</div>' +
                         /* ---- WAN engine (wan_svi_segment) ---- */
+                        /* WAN = the image-area filmstrip takeover (auto-opens on WAN select).
+                           This drawer pane is only a fallback hint; its old keywords/prompt/
+                           frames/Video controls now live in the filmstrip base editor. */
                         '<div class="shot-video-wan" id="shotVideoWan"' + (videoEngine === "wan" ? "" : ' style="display:none;"') + '>' +
-                            '<label class="shot-field-label">Keywords <small>(for LLM prompt)</small></label>' +
-                            '<textarea id="shotWanKeywords" rows="2" placeholder="Duration, theme, style, speech direction..."' + (!hasImage ? ' disabled' : '') + '>' + esc(shot._videoKeywords || SB._buildVideoKeywords(shot)) + '</textarea>' +
-                            '<div class="shot-field-row">' +
-                                '<button class="btn btn-ghost btn-small" data-action="wan-generate-prompt"' + (!hasImage ? ' disabled' : '') + '>' + SB.icon("wand", 14) + ' Generate with LLM</button>' +
-                                '<span class="shot-video-status" id="shotWanStatus"></span>' +
+                            '<div class="shot-video-wan-hint">' +
+                                (hasImage
+                                    ? 'WAN extend opens in the image area — edit the base clip and append segments in the filmstrip.'
+                                    : 'Generate a shot image first — WAN extend needs an anchor frame.') +
                             '</div>' +
-                            '<label class="shot-field-label">WAN Prompt <small>(edit or write your own)</small></label>' +
-                            '<textarea id="shotWanPromptText" rows="4"' + (!hasImage ? ' disabled' : '') + '>' + esc(wanPromptVal) + '</textarea>' +
-                            '<div class="shot-field-row">' +
-                                '<label class="shot-field-label" style="margin:0 0.4rem 0 0;">Frames</label>' +
-                                '<input type="number" id="shotWanFrames" min="5" step="4" value="' + wanFramesVal + '"' + (!hasImage ? ' disabled' : '') + ' style="width:5rem;" />' +
-                                '<button class="btn btn-primary btn-small" data-action="wan-generate-video"' + (!hasImage ? ' disabled' : '') + '>' + SB.icon("play", 14) + ' Video</button>' +
-                            '</div>' +
-                            '<div class="shot-svi-extend" id="shotSviExtend"></div>' +
                         '</div>' +
                     '</div>' +
                     /* ---- Edit controls ---- */
@@ -290,6 +286,8 @@ SB._showShotDetail = function (shotIdx) {
     }
 
     // ---- Wire video engine toggle (LTX / WAN) ----
+    // WAN is the image-area filmstrip takeover: selecting it opens the filmstrip;
+    // selecting LTX closes it and reveals the LTX pane.
     var ltxPane = overlay.querySelector("#shotVideoLtx");
     var wanPane = overlay.querySelector("#shotVideoWan");
     overlay.querySelectorAll("[data-video-engine]").forEach(function (btn) {
@@ -302,6 +300,11 @@ SB._showShotDetail = function (shotIdx) {
             if (wanPane) wanPane.style.display = engine === "wan" ? "" : "none";
             shot._videoEngine = engine;
             SB.saveStoryboardShots(SB.state.storyboardShots);
+            if (engine === "wan") {
+                if (hasImage && SB._openSviFilmstrip) SB._openSviFilmstrip(shotIdx, overlay);
+            } else if (SB._closeSviFilmstrip) {
+                SB._closeSviFilmstrip(overlay, true);
+            }
         });
     });
 
@@ -322,34 +325,8 @@ SB._showShotDetail = function (shotIdx) {
         });
     }
 
-    // ---- WAN: optional LLM prompt refinement (reuses the same Ollama flow) ----
-    var wanGenPromptBtn = overlay.querySelector('[data-action="wan-generate-prompt"]');
-    if (wanGenPromptBtn && !wanGenPromptBtn.disabled) {
-        wanGenPromptBtn.addEventListener("click", function () {
-            SB._generateVideoPrompt(shotIdx, overlay, {
-                keywordsSel: "#shotWanKeywords",
-                statusSel: "#shotWanStatus",
-                btnSel: '[data-action="wan-generate-prompt"]',
-                promptSel: "#shotWanPromptText",
-                generatedSel: null,
-                storePromptKey: "_wanSviPrompt",
-            });
-        });
-    }
-    // ---- WAN: generate video from the (editable, pre-filled) prompt ----
-    var wanGenVideoBtn = overlay.querySelector('[data-action="wan-generate-video"]');
-    if (wanGenVideoBtn) {
-        wanGenVideoBtn.addEventListener("click", function () {
-            var promptText = overlay.querySelector("#shotWanPromptText").value.trim();
-            if (!promptText) { alert("Prompt is empty."); return; }
-            var framesEl = overlay.querySelector("#shotWanFrames");
-            var frames = framesEl ? parseInt(framesEl.value, 10) : 81;
-            SB._generateShotWanVideo(shotIdx, overlay, promptText, frames);
-        });
-    }
-
-    // ---- WAN: extend filmstrip launcher (opens the image-area filmstrip) ----
-    if (SB._renderSviExtendLauncher) SB._renderSviExtendLauncher(shotIdx, overlay);
+    // ---- WAN: base clip + appended segments are edited in the filmstrip
+    //      (auto-opens on WAN select); no drawer controls remain here. ----
 
     // ---- Wire media toggle (image ↔ video) ----
     var videoOverlay = overlay.querySelector("#shotImageVideo");
@@ -375,8 +352,21 @@ SB._showShotDetail = function (shotIdx) {
 
             // Toggle: clicking active tab closes drawer
             if (_activeTab === tab) {
+                // WAN video tab whose filmstrip is currently hidden (e.g. behind the
+                // in-progress preview while a chain generates): the tab is still
+                // "active", so bring the filmstrip back in ONE click instead of
+                // toggling the tab closed (which then needs a second click to reopen).
+                var fsEl = overlay.querySelector("#shotSviFilmstrip");
+                var fsHidden = !fsEl || !fsEl.style.display || fsEl.style.display === "none";
+                if (tab === "video" && shot._videoEngine === "wan" && hasImage && fsHidden && SB._openSviFilmstrip) {
+                    SB._openSviFilmstrip(shotIdx, overlay);
+                    return;
+                }
                 _activeTab = null;
                 overlay.querySelectorAll(".shot-tab-btn").forEach(function (b) { b.classList.remove("active"); });
+                // Close the WAN filmstrip if it's covering the image (restoring the
+                // plain image chrome), then collapse the drawer.
+                if (SB._closeSviFilmstrip) SB._closeSviFilmstrip(overlay, true);
                 drawer.style.display = "none";
                 var ep = overlay.querySelector("#shotEditPanel");
                 if (ep && ep._deactivateMask) ep._deactivateMask();
@@ -386,6 +376,12 @@ SB._showShotDetail = function (shotIdx) {
             _activeTab = tab;
             overlay.querySelectorAll(".shot-tab-btn").forEach(function (b) { b.classList.remove("active"); });
             tabBtn.classList.add("active");
+
+            // Close any open WAN filmstrip first — unless we're (re)entering the WAN
+            // video view — so switching tabs frees the image area.
+            var enterWanFilmstrip = (tab === "video" && shot._videoEngine === "wan" && hasImage);
+            if (!enterWanFilmstrip && SB._closeSviFilmstrip) SB._closeSviFilmstrip(overlay, true);
+
             drawer.style.display = "";
 
             overlay.querySelector("#shotTabVideo").style.display   = tab === "video"   ? "" : "none";
@@ -402,6 +398,10 @@ SB._showShotDetail = function (shotIdx) {
                 if (editPanel && !editPanel.querySelector("[class^='edit-'][class$='-panel']")) {
                     SB._renderEditPanel(shotIdx, "instruct", overlay);
                 }
+            }
+            // Video tab with WAN engine = open the filmstrip takeover directly.
+            if (enterWanFilmstrip && SB._openSviFilmstrip) {
+                SB._openSviFilmstrip(shotIdx, overlay);
             }
         });
     });
@@ -423,30 +423,49 @@ SB._showShotDetail = function (shotIdx) {
     (function restoreActiveJob() {
         var job = SB.jobs.getForShot(shotIdx, "video") || SB.activeJobs["shot:" + shotIdx + ":video"] ||
                   SB.jobs.getForShot(shotIdx, "wan_svi") || SB.activeJobs["shot:" + shotIdx + ":wan_svi"];
-        if (!job) return;
+        // getForShot already excludes finished jobs, but the SB.activeJobs[...]
+        // fallback can still return a just-completed job (it lingers ~1s before
+        // cleanup). Restoring the "generating" UI for it re-disables the WAN
+        // buttons — incl. the Extend launcher — on the rebuild fired from
+        // onComplete, leaving them stuck disabled until a page reload.
+        if (!SB.jobs.isInProgress(job)) return;
 
-        // Restore progress bar
-        var progressBar = overlay.querySelector("#shotVideoProgress");
-        var progressFill = overlay.querySelector("#shotVideoProgressFill");
-        var progressPct = overlay.querySelector("#shotVideoProgressPct");
-        var progressLabel = overlay.querySelector("#shotVideoProgressLabel");
-        var statusEl = overlay.querySelector(job.type === "wan_svi" ? "#shotWanStatus" : "#shotVideoStatus");
-        if (progressBar) progressBar.style.display = "";
-        if (progressFill) progressFill.style.width = (job.percent || 0) + "%";
-        if (progressPct) progressPct.textContent = (job.percent || 0) + "%";
-        if (progressLabel) progressLabel.textContent = job.status || "Generating...";
-        if (statusEl) statusEl.textContent = (job.percent || 0) + "%";
+        var isSvi = job.type === "wan_svi";
 
-        // Restore preview (image or video)
-        var previewContainer = overlay.querySelector("#shotVideoPreview");
-        if (job.previewUrl && previewContainer) {
-            previewContainer.style.display = "";
-            // Check if it's a ComfyUI /view URL (VHS preview) or blob URL (binary frame)
-            var isNodePreview = job.previewUrl.indexOf("/view?") >= 0;
-            if (isNodePreview) {
-                previewContainer.innerHTML = '<video id="shotVideoPreviewImg" src="' + SB.escapeHtml(job.previewUrl) + '" autoplay loop muted playsinline style="width:100%;height:100%;object-fit:contain;"></video>';
-            } else {
-                previewContainer.innerHTML = '<img id="shotVideoPreviewImg" src="' + SB.escapeHtml(job.previewUrl) + '" alt="Preview" style="width:100%;height:100%;object-fit:contain;" />';
+        // The SVI chain renders its preview + progress inside the filmstrip; the
+        // full-cover progress bar would sit over the editor, so restore it only for
+        // LTX/other jobs.
+        if (!isSvi) {
+            var progressBar = overlay.querySelector("#shotVideoProgress");
+            var progressFill = overlay.querySelector("#shotVideoProgressFill");
+            var progressPct = overlay.querySelector("#shotVideoProgressPct");
+            var progressLabel = overlay.querySelector("#shotVideoProgressLabel");
+            var statusEl = overlay.querySelector("#shotVideoStatus");
+            if (progressBar) progressBar.style.display = "";
+            if (progressFill) progressFill.style.width = (job.percent || 0) + "%";
+            if (progressPct) progressPct.textContent = (job.percent || 0) + "%";
+            if (progressLabel) progressLabel.textContent = job.status || "Generating...";
+            if (statusEl) statusEl.textContent = (job.percent || 0) + "%";
+        }
+
+        // Restore preview. SVI renders in the filmstrip HERO, so open the filmstrip
+        // (the hero must exist) and bridge a RESUMED job's frame stream to it. (A
+        // fresh job's preview is still fed by the running _driveSviExtendChain, so we
+        // only subscribe for restored jobs to avoid double-driving the animator.)
+        if (isSvi) {
+            if (SB._openSviFilmstrip) SB._openSviFilmstrip(shotIdx, overlay);
+            if (job._restored && SB._subscribeResumePreview) SB._subscribeResumePreview(job);
+        } else {
+            var previewContainer = overlay.querySelector("#shotVideoPreview");
+            if (job.previewUrl && previewContainer && job.previewUrl.indexOf("blob:") !== 0) {
+                // A non-blob (e.g. ComfyUI /view) preview URL is still valid after reload.
+                previewContainer.style.display = "";
+                var isNodePreview = job.previewUrl.indexOf("/view?") >= 0;
+                if (isNodePreview) {
+                    previewContainer.innerHTML = '<video id="shotVideoPreviewImg" src="' + SB.escapeHtml(job.previewUrl) + '" autoplay loop muted playsinline style="max-width:100%;max-height:100%;object-fit:contain;"></video>';
+                } else {
+                    previewContainer.innerHTML = '<img id="shotVideoPreviewImg" src="' + SB.escapeHtml(job.previewUrl) + '" alt="Preview" style="max-width:100%;max-height:100%;object-fit:contain;" />';
+                }
             }
         }
 

@@ -170,7 +170,12 @@ SB._generateVideoPrompt = async function (shotIdx, overlay, opts) {
     var btnSel       = opts.btnSel       || '[data-action="generate-prompt"]';
     var promptSel    = opts.promptSel    || "#shotVideoPromptText";
     var generatedSel = ("generatedSel" in opts) ? opts.generatedSel : "#shotVideoGenerated";
-    var storePromptKey = opts.storePromptKey || "_generatedVideoPrompt";
+    // null/false => don't persist that field to the shot. Per-segment Enhance opts
+    // out of BOTH so a segment's keywords/prompt don't overwrite the shot-level
+    // video keywords / generated prompt (the segment result rides node.prompt via
+    // onResult instead). Defaults preserve the LTX/WAN-tab behaviour.
+    var storePromptKey = ("storePromptKey" in opts) ? opts.storePromptKey : "_generatedVideoPrompt";
+    var keywordsStoreKey = ("keywordsStoreKey" in opts) ? opts.keywordsStoreKey : "_videoKeywords";
     var btnLabel = opts.btnLabel || "Generate Prompt";
 
     var comfy = SB.getComfyUrl();
@@ -235,8 +240,8 @@ SB._generateVideoPrompt = async function (shotIdx, overlay, opts) {
                 if (generatedText) {
                     var currentShot = SB.state.storyboardShots[shotIdx];
                     if (currentShot) {
-                        currentShot._videoKeywords = keywords;
-                        currentShot[storePromptKey] = generatedText;
+                        if (keywordsStoreKey) currentShot[keywordsStoreKey] = keywords;
+                        if (storePromptKey) currentShot[storePromptKey] = generatedText;
                         SB.saveStoryboardShots(SB.state.storyboardShots);
                     }
                     if (opts.onResult) { try { opts.onResult(generatedText); } catch (e) {} }
@@ -597,36 +602,6 @@ SB._resolveShotWildcard = function (shot, opts) {
     };
 };
 
-// Build the POST body for /api/video/wan-svi-chain in SINGLE-shot mode.
-// dims = { width, height } already capped/aspect-matched to the 1280x720 box.
-// Pure function (no DOM / network) so it is unit-testable. Steps / CFG / models
-// fall back to the workflow's authored defaults on the backend.
-SB._buildWanSingleBody = function (imgUrl, prompt, frames, dims, vs, wildcard) {
-    vs = vs || {};
-    dims = dims || {};
-    wildcard = wildcard || {};
-    var body = {
-        shot_image_urls: [imgUrl],
-        segment_prompts: [prompt],
-        single_shot_mode: "first_frame",
-        segment_index: 0,
-        seed: (vs.wanSeed != null ? vs.wanSeed : -1),
-        length: SB._snapWanFrames(frames),
-        width: dims.width,
-        height: dims.height,
-        frame_rate: vs.wanFrameRate,
-        crf: vs.wanCrf,
-        // BranchingWildcardNode inputs (per-tag high/low WAN LoRA resolution)
-        wildcard_path: wildcard.path || "",
-        wildcard_mapping: wildcard.mapping || "",
-        lora_mapping_high: wildcard.loraHigh || "",
-        lora_mapping_low: wildcard.loraLow || "",
-    };
-    if (vs.wanHighNoiseUnet) body.high_noise_unet = vs.wanHighNoiseUnet;
-    if (vs.wanLowNoiseUnet) body.low_noise_unet = vs.wanLowNoiseUnet;
-    return body;
-};
-
 // ---- WAN SVI extend: per-segment model (parentId tree) + body builder ----
 //
 // shot._sviSegments is a flat list of nodes forming a TREE via parentId. The
@@ -725,17 +700,21 @@ SB._addSviSegment = function (shot, poseActionId, poseAncestors) {
     return node;
 };
 
-// Redo/branch: fork a sibling of segId (same parent) seeded from its pose/prompt/
-// frames, leaving the original (and its descendants) intact, and make the new
-// take the active leaf. The base/root cannot be branched. Returns the new node.
+// Fork ANY node into a new TAKE — a sibling seeded from its pose/prompt/frames with
+// a fresh seed (-1), leaving the original (and its descendants) intact, and made the
+// active leaf. A normal segment forks a sibling under the same parent; the BASE
+// forks a new parentId:null root take (the base is not special — it just has a null
+// parent, so its "sibling" is another root). Returns the new node, or null if segId
+// is unknown.
 SB._branchSviSegment = function (shot, segId) {
     var segs = SB._ensureSviSegments(shot);
     var orig = SB._sviById(segs, segId);
-    if (!orig || orig.base || orig.parentId == null) return null;
+    if (!orig) return null;
     var node = _sviNode({
-        parentId: orig.parentId, base: false,
+        parentId: orig.parentId, base: orig.base,
         poseActionId: orig.poseActionId, poseAncestors: orig.poseAncestors,
         prompt: orig.prompt, promptAuto: orig.promptAuto, frames: orig.frames,
+        seed: -1,
     });
     segs.push(node);
     shot._sviActiveLeafId = node.id;
@@ -753,7 +732,8 @@ SB._setActiveSviBranch = function (shot, nodeId) {
 // params: { imgUrl, prompt, frames, segmentIndex, dims, vs, wildcard, prev }
 //   wildcard: { path, mapping, loraHigh, loraLow } — already resolved per segment
 //   prev:     { latentUrl, videoUrl } — required when segmentIndex >= 1
-// Mirrors _buildWanSingleBody, adding segment_index + prev_latent/prev_video.
+// Builds the per-segment body: shot image + prompt + dims + wildcard inputs, plus
+// segment_index and (for segmentIndex >= 1) prev_latent/prev_video for continuity.
 SB._buildSviSegmentBody = function (params) {
     params = params || {};
     var dims = params.dims || {};
@@ -786,177 +766,6 @@ SB._buildSviSegmentBody = function (params) {
     if (vs.wanHighNoiseUnet) body.high_noise_unet = vs.wanHighNoiseUnet;
     if (vs.wanLowNoiseUnet) body.low_noise_unet = vs.wanLowNoiseUnet;
     return body;
-};
-
-// Generate a WAN single-shot video for the shot's current step image.
-// Mirrors _generateShotVideo's preview/progress plumbing but posts to the
-// wan-svi-chain endpoint (single segment) and tracks a "wan_svi" job.
-SB._generateShotWanVideo = async function (shotIdx, overlay, promptText, frames) {
-    var comfy = SB.getComfyUrl();
-    var apiBase = SB.getApiBaseUrl();
-    if (!apiBase || !comfy) { alert("Configure backend API and ComfyUI URL first."); return; }
-
-    var shot = SB.state.storyboardShots[shotIdx];
-    var currentStepImg = SB._currentStepImage(shot);
-    if (!shot || !currentStepImg) { alert("Shot has no image."); return; }
-    if (!promptText) { alert("Enter a video prompt."); return; }
-
-    var vs = SB.loadSettings();
-    var snapped = SB._snapWanFrames(frames);
-
-    // Resolve the shot's entities into the wildcard inputs. An empty mapping
-    // means there are no entities to resolve and the BranchingWildcardNode would
-    // hard-error, so block before queuing.
-    var wildcard = SB._resolveShotWildcard(shot);
-    if (!wildcard.mapping || !wildcard.mapping.trim()) {
-        alert("This shot has no style/character entities, so WAN LoRA resolution can't run. Add at least one entity first.");
-        return;
-    }
-
-    // Persist the prompt + frame choice on the shot
-    shot._wanSviPrompt = promptText;
-    shot._wanSingleFrames = snapped;
-    SB.saveStoryboardShots(SB.state.storyboardShots);
-
-    overlay.querySelectorAll(".shot-video-wan button").forEach(function (b) { b.disabled = true; });
-    var statusEl = overlay.querySelector("#shotWanStatus");
-    if (statusEl) statusEl.textContent = "Queuing WAN video...";
-
-    try {
-        // Cap output to the 1280x720 box, matching the source aspect ratio
-        // (above this the WAN graph OOMs on typical hardware).
-        var dims = await SB._videoDimsFromImage(currentStepImg, 1280, 720);
-        if (statusEl) statusEl.textContent = "Queuing WAN video... " + dims.width + "×" + dims.height;
-        var body = SB._buildWanSingleBody(currentStepImg, promptText, snapped, dims, vs, wildcard);
-
-        var res = await fetch(apiBase + "/api/video/wan-svi-chain", {
-            method: "POST",
-            headers: SB.comfyHeaders(),
-            body: JSON.stringify(body),
-        });
-        var data = await res.json();
-        if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
-
-        var promptId = data.prompt_id;
-        var clientId = data.client_id;
-        if (statusEl) statusEl.textContent = "Queued";
-
-        var _previewAnimator = null;
-        function $live(sel) { return document.querySelector(sel); }
-
-        function _getAnimator() {
-            if (_previewAnimator && _previewAnimator._img && _previewAnimator._img.isConnected) {
-                return _previewAnimator;
-            }
-            if (_previewAnimator) {
-                var oldFrames = _previewAnimator._frames.slice();
-                _previewAnimator.stop();
-                _previewAnimator = null;
-                var pc0 = $live("#shotVideoPreview");
-                if (!pc0) return null;
-                pc0.style.display = "";
-                var pv0 = pc0.querySelector("#shotVideoPreviewImg");
-                if (!pv0 || pv0.tagName !== "IMG") {
-                    pc0.innerHTML = '<img id="shotVideoPreviewImg" alt="Preview" style="width:100%;height:100%;object-fit:contain;" />';
-                    pv0 = pc0.querySelector("#shotVideoPreviewImg");
-                }
-                _previewAnimator = new SB.PreviewAnimator(pv0, { fps: 12 });
-                _previewAnimator._frames = oldFrames;
-                if (oldFrames.length >= 1) pv0.src = oldFrames[oldFrames.length - 1];
-                if (oldFrames.length >= 2) _previewAnimator._startLoop();
-                return _previewAnimator;
-            }
-            var pc = $live("#shotVideoPreview");
-            if (!pc) return null;
-            pc.style.display = "";
-            var pvEl = pc.querySelector("#shotVideoPreviewImg");
-            if (!pvEl || pvEl.tagName !== "IMG") {
-                pc.innerHTML = '<img id="shotVideoPreviewImg" alt="Preview" style="width:100%;height:100%;object-fit:contain;" />';
-                pvEl = pc.querySelector("#shotVideoPreviewImg");
-            }
-            _previewAnimator = new SB.PreviewAnimator(pvEl, { fps: 12 });
-            return _previewAnimator;
-        }
-
-        SB._startGenTracking("WAN Video", { source: "shot", shotIdx: shotIdx });
-        SB.jobs.start({
-            type: "wan_svi", shotIdx: shotIdx, comfyUrl: comfy,
-            clientId: clientId, promptId: promptId,
-            meta: { videoPrompt: promptText, singleShot: true },
-            onProgress: function (job, info) {
-                if (SB._activeEntityGen) SB._activeEntityGen.percent = info.percent || 0;
-                SB._updateMiniPreviewProgress(info.percent || 0);
-                var pct = info.totalSteps > 0 ? Math.round((info.step / info.totalSteps) * 100) : (info.percent || 0);
-                job.percent = pct;
-                try {
-                    var bar = $live("#shotVideoProgress"); if (bar) bar.style.display = "";
-                    var fill = $live("#shotVideoProgressFill"); if (fill) fill.style.width = pct + "%";
-                    var pe = $live("#shotVideoProgressPct"); if (pe) pe.textContent = pct + "%";
-                    var lbl = $live("#shotVideoProgressLabel");
-                    if (lbl) lbl.textContent = "WAN — step " + info.step + "/" + info.totalSteps;
-                    var st = $live("#shotWanStatus"); if (st) st.textContent = pct + "%";
-                } catch (e) {}
-            },
-            onPreview: function (job, pvData) {
-                if (!pvData || !pvData.url) return;
-                job.previewUrl = pvData.url;
-                if (SB._activeEntityGen) SB._activeEntityGen.previewUrl = pvData.url;
-                SB._updateMiniPreviewImage(pvData.url, true);
-                var d = pvData;
-                if (d.fromNode) {
-                    try {
-                        var pc = $live("#shotVideoPreview");
-                        if (!pc) return;
-                        pc.style.display = "";
-                        if (_previewAnimator) { _previewAnimator.stop(); }
-                        var pvEl = pc.querySelector("#shotVideoPreviewImg");
-                        if (!pvEl || pvEl.tagName !== "IMG") {
-                            pc.innerHTML = '<img id="shotVideoPreviewImg" alt="Preview" style="width:100%;height:100%;object-fit:contain;" />';
-                            pvEl = pc.querySelector("#shotVideoPreviewImg");
-                        }
-                        pvEl.src = d.url;
-                    } catch (e) {}
-                    return;
-                }
-                var anim = _getAnimator();
-                if (anim) anim.addFrame(d.url);
-            },
-            onComplete: function (job, result) {
-                SB._endGenTracking();
-                if (_previewAnimator) { _previewAnimator.destroy(); _previewAnimator = null; }
-                var videoUrl = result.videoUrl;
-                if (videoUrl) {
-                    var currentShot = SB.state.storyboardShots[shotIdx];
-                    if (currentShot) {
-                        var step = currentShot._viewStep || 1;
-                        var stepEntry = SB._mediaStep(currentShot, step);
-                        stepEntry.videoUrl = videoUrl;
-                        SB.saveStoryboardShots(SB.state.storyboardShots);
-                        var stepImg = stepEntry.imageUrl || SB._currentStepImage(currentShot);
-                        SB.assets.addVideo(stepImg, videoUrl, promptText);
-                    }
-                }
-                if (SB.state.activeFeature === "storyboard") {
-                    try { var oldOvl = document.getElementById("shotDetailOverlay"); if (oldOvl) oldOvl.remove(); } catch (e) {}
-                    SB.renderStoryboardPreview();
-                    SB._showShotDetail(shotIdx);
-                }
-            },
-            onError: function () {
-                SB._endGenTracking();
-                if (_previewAnimator) { _previewAnimator.destroy(); _previewAnimator = null; }
-                try {
-                    if (statusEl && statusEl.isConnected) statusEl.textContent = "Error";
-                    overlay.querySelectorAll(".shot-video-wan button").forEach(function (b) { b.disabled = false; });
-                } catch (e) {}
-            },
-        });
-    } catch (err) {
-        console.error("WAN video error:", err);
-        alert("WAN video error: " + err.message);
-        overlay.querySelectorAll(".shot-video-wan button").forEach(function (b) { b.disabled = false; });
-        if (statusEl) statusEl.textContent = "Error: " + err.message;
-    }
 };
 
 // ---- Show inline transition detail panel (prompt editor + generation) ----
@@ -1504,6 +1313,62 @@ SB._buildPoseSelectOptions = function (actions, selectedId) {
     return opts;
 };
 
+// Pure: build the BASE (segment 0) editor panel HTML. Unlike the extend-segment
+// panel the pose is read-only (it comes from the shot), and the prompt/frames
+// bind to the base node (authoritative for the base clip). opts:
+//   { poseTag, keywords, prompt, frames, done, isLast, takes }
+//   takes: [{ id, label, selected }] — when >1, a base take-picker is shown.
+// Mirrors _buildPoseSelectOptions in being DOM-free + unit-testable.
+SB._buildBaseEditorPanel = function (opts) {
+    opts = opts || {};
+    var esc = SB.escapeHtml;
+    var poseTag = opts.poseTag || "—";
+    var prompt = opts.prompt || "";
+    var keywords = opts.keywords || "";
+    var frames = opts.frames || 81;
+    var done = !!opts.done;       // node has been rendered → can fork a take
+    var isLast = !!opts.isLast;   // base is the only/last node → in-place Redo is safe
+    var takes = opts.takes || [];
+    var takePicker = "";
+    if (takes.length > 1) {
+        var topts = takes.map(function (t) {
+            return '<option value="' + esc(t.id) + '"' + (t.selected ? ' selected' : '') + '>' + esc(t.label) + '</option>';
+        }).join("");
+        takePicker = '<label class="shot-field-label">Take <small>(base)</small></label>' +
+            '<select class="svi-base-take-picker">' + topts + '</select>';
+    }
+    return '<div class="svi-edit-panel">' +
+        '<div class="svi-edit-title">Base segment (first clip)</div>' +
+        '<div class="svi-edit-note">Pose <span class="sb-chip sb-chip--action">' + esc(poseTag) + '</span> from the shot.</div>' +
+        takePicker +
+        '<label class="shot-field-label">Keywords <small>(LLM input → prompt)</small></label>' +
+        '<textarea class="svi-base-keywords" rows="2" placeholder="Duration, theme, style, speech direction...">' + esc(keywords) + '</textarea>' +
+        '<div class="shot-field-row">' +
+            '<button class="btn btn-ghost btn-xs svi-base-enhance">✦ Generate from keywords</button>' +
+            '<span class="shot-video-status svi-base-enh-status"></span>' +
+        '</div>' +
+        '<label class="shot-field-label">Prompt <small>(generated — edit freely)</small></label>' +
+        '<textarea class="svi-base-prompt" rows="3" placeholder="Prompt for the base clip...">' + esc(prompt) + '</textarea>' +
+        '<div class="shot-field-row">' +
+            '<label class="shot-field-label" style="margin:0 0.4rem 0 0;">Frames</label>' +
+            '<input type="number" class="svi-base-frames" min="5" step="4" value="' + frames + '" style="width:5rem;" />' +
+            (done ? '<button class="btn btn-ghost btn-xs svi-base-newtake" title="Fork a new base take (keeps the current one) — then Generate chain">＋ New take</button>' : '') +
+            (done && isLast ? '<button class="btn btn-ghost btn-xs svi-base-reroll" title="Re-roll this base clip in place with a new seed">↻ Redo</button>' : '') +
+        '</div>' +
+        (done ? '<div class="svi-edit-note" style="margin-top:0.35rem;">Editing this rendered base makes a new take — the current one is kept (switch via Take).</div>' : '') +
+    '</div>';
+};
+
+// Pure: the filmstrip header engine switch [LTX | WAN]. `active` is the current
+// engine; the matching button gets --active. Selecting LTX leaves the WAN view.
+SB._buildSviEngineSwitch = function (active) {
+    function b(engine, label) {
+        return '<button class="wan-engine-btn' + (active === engine ? ' wan-engine-btn--active' : '') +
+            '" data-svi-engine="' + engine + '">' + label + '</button>';
+    }
+    return '<div class="wan-engine-toggle svi-fs-engine">' + b("ltx", "LTX") + b("wan", "WAN") + '</div>';
+};
+
 // Status -> tile glyph.
 SB._sviStatusGlyph = function (status) {
     return status === "done" ? "✓"
@@ -1528,49 +1393,68 @@ SB._removeSviSegment = function (shot, id) {
     }
 };
 
-// LLM-enhance one segment's prompt via the shared Ollama flow, targeting the
-// segment editor's prompt textarea / status / button.
-SB._enhanceSviSegmentPrompt = function (shotIdx, overlay, node) {
+// Shared LLM prompt-enhance for a base OR segment editor panel: read the keyword
+// source (a field value, or cfg.kw() fallback), run the shared Ollama flow via
+// _generateVideoPrompt, and write the result onto the node. Uses SELECTORS (not
+// captured elements) so the result still lands if the panel re-renders mid-job (e.g.
+// the user edits frames while Ollama is thinking). cfg:
+//   { prefix, kwSel, kw(), label, storePromptKey, keywordsStoreKey, alertMsg }
+SB._enhanceSviPrompt = function (shotIdx, overlay, node, cfg) {
     var host = overlay.querySelector("#shotSviFilmstrip");
-    var promptEl = host ? host.querySelector(".svi-seg-prompt") : null;
-    var statusEl = host ? host.querySelector(".svi-seg-enh-status") : null;
-    var btnEl = host ? host.querySelector(".svi-seg-enhance") : null;
-    var actions = SB.loadEntities("actions");
-    var kw = (promptEl && promptEl.value.trim()) || SB._poseDesc2(actions, node.poseActionId);
-    if (!kw) { alert("Pick a pose or write a prompt to enhance."); return; }
+    var kwEl = host ? host.querySelector(cfg.kwSel) : null;
+    var kw = (kwEl && kwEl.value.trim()) || cfg.kw();
+    if (!kw) { alert(cfg.alertMsg); return; }
     SB._generateVideoPrompt(shotIdx, overlay, {
-        keywords: kw, statusEl: statusEl, btnEl: btnEl, promptEl: promptEl,
-        generatedSel: null, btnLabel: "Enhance (LLM)",
+        keywords: kw,
+        statusSel: "." + cfg.prefix + "-enh-status",
+        btnSel: "." + cfg.prefix + "-enhance",
+        promptSel: "." + cfg.prefix + "-prompt",
+        generatedSel: null, btnLabel: cfg.label,
+        keywordsStoreKey: cfg.keywordsStoreKey, storePromptKey: cfg.storePromptKey,
         onResult: function (text) { node.prompt = text; node.promptAuto = false; SB.saveStoryboardShots(SB.state.storyboardShots); },
     });
 };
 
-// Render a launcher button into the WAN pane (#shotSviExtend) that opens the
-// image-area filmstrip. Keeps the drawer minimal.
-SB._renderSviExtendLauncher = function (shotIdx, overlay) {
-    var host = overlay.querySelector("#shotSviExtend");
-    if (!host) return;
+// Segment Enhance: seeds from the segment's own Prompt text (or its pose desc2); does
+// NOT persist to shot-level fields (a segment's keywords/prompt are transient).
+SB._enhanceSviSegmentPrompt = function (shotIdx, overlay, node) {
+    SB._enhanceSviPrompt(shotIdx, overlay, node, {
+        prefix: "svi-seg", kwSel: ".svi-seg-prompt",
+        kw: function () { return SB._poseDesc2(SB.loadEntities("actions"), node.poseActionId); },
+        label: "Enhance (LLM)", storePromptKey: null, keywordsStoreKey: null,
+        alertMsg: "Pick a pose or write a prompt to enhance.",
+    });
+};
+
+// Base "Generate from keywords": seeds from the base Keywords field (or auto keywords),
+// writing the result into the Prompt + persisting to shot._wanSviPrompt / _videoKeywords.
+SB._enhanceSviBasePrompt = function (shotIdx, overlay, node) {
     var shot = SB.state.storyboardShots[shotIdx];
-    var segs = shot ? SB._ensureSviSegments(shot) : [];
-    var appended = Math.max(0, segs.length - 1);
-    host.innerHTML =
-        '<button class="btn btn-primary btn-small svi-fs-launch" data-action="svi-open-filmstrip" style="margin-top:0.6rem;">' +
-            '⛶ Extend (filmstrip)' + (appended ? ' · ' + appended + ' segment' + (appended > 1 ? 's' : '') : '') +
-        '</button>';
-    var btn = host.querySelector('[data-action="svi-open-filmstrip"]');
-    if (btn) btn.addEventListener("click", function () { SB._openSviFilmstrip(shotIdx, overlay); });
+    SB._enhanceSviPrompt(shotIdx, overlay, node, {
+        prefix: "svi-base", kwSel: ".svi-base-keywords",
+        kw: function () { return SB._buildVideoKeywords(shot); },
+        label: "✦ Generate from keywords", storePromptKey: "_wanSviPrompt", keywordsStoreKey: "_videoKeywords",
+        alertMsg: "Enter keywords to generate a prompt.",
+    });
 };
 
 // Open the image-area filmstrip takeover (covers the image; hides the drawer +
-// step chrome so they don't sit on top of it).
+// step chrome so they don't sit on top of it). Always resolves the LIVE overlay
+// so a stale closure reference can't make the click a no-op.
 SB._openSviFilmstrip = function (shotIdx, overlay) {
-    var fs = overlay.querySelector("#shotSviFilmstrip");
+    overlay = document.getElementById("shotDetailOverlay") || overlay;
+    var fs = overlay && overlay.querySelector("#shotSviFilmstrip");
     if (!fs) return;
     fs.style.display = "flex";
     var steps = overlay.querySelector(".shot-detail-steps"); if (steps) steps.style.display = "none";
     var mt = overlay.querySelector("#shotMediaToggle"); if (mt) mt.style.display = "none";
     var drawer = overlay.querySelector("#shotDrawer");
     if (drawer) { drawer.dataset.prevDisplay = drawer.style.display || ""; drawer.style.display = "none"; }
+    // The gen preview/progress overlays sit ABOVE the filmstrip (z-index); always
+    // hide them when (re)opening so a finished generation's preview can't stay
+    // stuck on top of the editor.
+    var gp = overlay.querySelector("#shotVideoPreview"); if (gp) gp.style.display = "none";
+    var gpr = overlay.querySelector("#shotVideoProgress"); if (gpr) gpr.style.display = "none";
     SB._renderSviExtendEditor(shotIdx, overlay);
 };
 
@@ -1578,6 +1462,8 @@ SB._openSviFilmstrip = function (shotIdx, overlay) {
 // chrome (Back button); restore===false leaves them hidden (during generation,
 // so the animated preview is unobstructed).
 SB._closeSviFilmstrip = function (overlay, restore) {
+    overlay = document.getElementById("shotDetailOverlay") || overlay;
+    if (!overlay) return;
     var fs = overlay.querySelector("#shotSviFilmstrip");
     if (fs) { fs.style.display = "none"; fs.innerHTML = ""; }
     if (restore !== false) {
@@ -1601,18 +1487,6 @@ SB._renderSviExtendEditor = function (shotIdx, overlay) {
     var segs = SB._ensureSviSegments(shot);
     var path = SB._sviActivePath(segs, shot._sviActiveLeafId);
     function actTag(id) { var a = actions.find(function (e) { return e.id === id; }); return a ? a.tag : null; }
-
-    // Keep the base node's length in sync with the actual base clip — the WAN
-    // frames field (or the generated single-shot length) — not the seeded default.
-    (function () {
-        var rootN = path[0];
-        if (rootN && rootN.base) {
-            var wf = overlay.querySelector("#shotWanFrames");
-            var wfv = wf && parseInt(wf.value, 10);
-            if (wfv) rootN.frames = wfv;
-            else if (shot._wanSingleFrames) rootN.frames = shot._wanSingleFrames;
-        }
-    })();
 
     // Selected tile for the editor panel: keep within the active path; default
     // to the active leaf.
@@ -1641,11 +1515,19 @@ SB._renderSviExtendEditor = function (shotIdx, overlay) {
     // ---- editor panel for the selected node ----
     var panel = "";
     if (sel && sel.base) {
-        panel = '<div class="svi-edit-panel">' +
-            '<div class="svi-edit-title">Base segment (first clip)</div>' +
-            '<div class="svi-edit-note">Pose <span class="sb-chip sb-chip--action">' +
-                esc(actTag(shot.actionId) || '—') + '</span> from the shot; its prompt &amp; frames come from the Video → WAN tab (defaults to the shot’s video prompt).</div>' +
-        '</div>';
+        // Base takes are the parentId:null roots (siblings of each other).
+        var baseTakes = SB._sviSiblings(segs, sel.id);
+        panel = SB._buildBaseEditorPanel({
+            poseTag: actTag(shot.actionId) || '—',
+            keywords: shot._videoKeywords || SB._buildVideoKeywords(shot),
+            prompt: sel.prompt || "",
+            frames: sel.frames || 81,
+            done: sel.status === "done",
+            isLast: isLast,
+            takes: (baseTakes.length > 1) ? baseTakes.map(function (b, i) {
+                return { id: b.id, label: "take " + (i + 1), selected: b.id === sel.id };
+            }) : [],
+        });
     } else if (sel) {
         var sibs2 = SB._sviSiblings(segs, sel.id);
         var takePicker = '';
@@ -1710,7 +1592,7 @@ SB._renderSviExtendEditor = function (shotIdx, overlay) {
         heroHtml +
         '<div class="svi-fs-body">' +
             '<div class="svi-fs-head">' +
-                '<button class="svi-fs-back" data-action="svi-close-filmstrip">← Image</button>' +
+                SB._buildSviEngineSwitch("wan") +
                 '<span class="svi-fs-title">Extend · per-segment pose swap</span>' +
             '</div>' +
             '<div class="svi-strip">' + tiles + extendTile + '</div>' +
@@ -1732,57 +1614,112 @@ SB._renderSviExtendEditor = function (shotIdx, overlay) {
     if (addBtn) addBtn.addEventListener("click", function () { var n = SB._addSviSegment(shot, null, null); shot._sviEditId = n.id; save(); reRender(); });
     var genBtn = host.querySelector('[data-action="svi-generate-chain"]');
     if (genBtn) genBtn.addEventListener("click", function () { SB._startSviExtendChain(shotIdx, overlay); });
-    var backBtn = host.querySelector('[data-action="svi-close-filmstrip"]');
-    if (backBtn) backBtn.addEventListener("click", function () { SB._closeSviFilmstrip(overlay); });
+    // Header engine switch: WAN = stay; LTX = leave the filmstrip and reveal the
+    // LTX pane in the (restored) drawer, syncing the drawer's engine toggle.
+    host.querySelectorAll('[data-svi-engine]').forEach(function (eb) {
+        eb.addEventListener("click", function () {
+            if (eb.dataset.sviEngine !== "ltx") return;  // already in the WAN view
+            shot._videoEngine = "ltx";
+            save();
+            if (SB._closeSviFilmstrip) SB._closeSviFilmstrip(overlay, true);
+            var ltxPane = overlay.querySelector("#shotVideoLtx");
+            var wanPane = overlay.querySelector("#shotVideoWan");
+            if (ltxPane) ltxPane.style.display = "";
+            if (wanPane) wanPane.style.display = "none";
+            overlay.querySelectorAll("[data-video-engine]").forEach(function (e) {
+                e.classList.toggle("wan-engine-btn--active", e.dataset.videoEngine === "ltx");
+            });
+        });
+    });
 
-    if (sel && !sel.base) {
-        // Editing a rendered (done) segment forks a new take so the existing
-        // result is kept; further edits then modify that new (pending) take.
+    // Shared edit-panel wiring — the base is NOT special. Editing a RENDERED (done)
+    // node auto-forks a new take via _branchSviSegment (base → new root take,
+    // segment → sibling), preserving the current one; further edits modify the new
+    // pending take. cfg picks the selector prefix, the Enhance fn, the frames
+    // default, the take-picker selector, and (base only) the legacy shot mirror
+    // fields. Returns { fork } so each panel wires its extra fields through it.
+    function wireSviPanel(cfg) {
         var didFork = false;
-        var forkIfDone = function () {
+        var fork = function () {
             if (sel && sel.status === "done") {
                 var n = SB._branchSviSegment(shot, sel.id);
                 if (n) { shot._sviEditId = n.id; sel = n; didFork = true; }
             }
             return sel;
         };
-        var poseSel = host.querySelector(".svi-seg-pose");
-        if (poseSel) poseSel.addEventListener("change", function () {
-            forkIfDone();
-            sel.poseActionId = poseSel.value || null;
-            if (sel.promptAuto !== false) { sel.prompt = SB._poseDesc2(actions, sel.poseActionId); sel.promptAuto = true; }
+        var promptEl = host.querySelector("." + cfg.prefix + "-prompt");
+        if (promptEl) {
+            promptEl.addEventListener("input", function () { fork(); sel.prompt = promptEl.value; sel.promptAuto = false; });
+            promptEl.addEventListener("change", function () { if (cfg.mirrorPrompt) shot[cfg.mirrorPrompt] = promptEl.value; save(); if (didFork) reRender(); });
+        }
+        var framesEl = host.querySelector("." + cfg.prefix + "-frames");
+        if (framesEl) framesEl.addEventListener("change", function () {
+            fork();
+            sel.frames = parseInt(framesEl.value, 10) || cfg.defaultFrames;
+            if (cfg.mirrorFrames) shot[cfg.mirrorFrames] = sel.frames;
             save(); reRender();
         });
-        var promptTa = host.querySelector(".svi-seg-prompt");
-        if (promptTa) {
-            promptTa.addEventListener("input", function () { forkIfDone(); sel.prompt = promptTa.value; sel.promptAuto = false; });
-            promptTa.addEventListener("change", function () { save(); if (didFork) reRender(); });
-        }
-        var framesInp = host.querySelector(".svi-seg-frames");
-        if (framesInp) framesInp.addEventListener("change", function () { forkIfDone(); sel.frames = parseInt(framesInp.value, 10) || 33; save(); reRender(); });
-        var enhBtn = host.querySelector(".svi-seg-enhance");
-        if (enhBtn) enhBtn.addEventListener("click", function () { forkIfDone(); SB._enhanceSviSegmentPrompt(shotIdx, overlay, sel); });
-        var newTakeBtn = host.querySelector(".svi-seg-newtake");
-        if (newTakeBtn) newTakeBtn.addEventListener("click", function () { var n = SB._branchSviSegment(shot, sel.id); if (n) { shot._sviEditId = n.id; save(); reRender(); } });
-        var rerollBtn = host.querySelector(".svi-seg-reroll");
-        if (rerollBtn) rerollBtn.addEventListener("click", function () {
-            // Re-roll the last segment in place with a fresh random seed (the
-            // shared prefix is already rendered, so only this segment re-renders).
-            sel.seed = -1;  // force backend seed randomization
-            sel.status = "pending";
+        var enhEl = host.querySelector("." + cfg.prefix + "-enhance");
+        if (enhEl) enhEl.addEventListener("click", function () {
+            // Re-render if editing a done node forked a take, so the new take shows in
+            // the Take picker (like the other edits) — then enhance the re-rendered
+            // panel so the "generating" state lands on it.
+            fork();
+            if (didFork) reRender();
+            cfg.enhance(shotIdx, overlay, sel);
+        });
+        var takeEl = host.querySelector(cfg.takeSel);
+        if (takeEl) takeEl.addEventListener("change", function () { SB._setActiveSviBranch(shot, takeEl.value); shot._sviEditId = takeEl.value; save(); reRender(); });
+        // "＋ New take": fork a fresh take (no generate — the user runs Generate chain).
+        var newTakeEl = host.querySelector("." + cfg.prefix + "-newtake");
+        if (newTakeEl) newTakeEl.addEventListener("click", function () {
+            var n = SB._branchSviSegment(shot, sel.id);
+            if (n) { shot._sviEditId = n.id; save(); reRender(); }
+        });
+        // "↻ Redo": re-roll THIS node in place with a fresh seed, then generate. Only
+        // shown when it's the last/only node, so nothing downstream is invalidated.
+        var rerollEl = host.querySelector("." + cfg.prefix + "-reroll");
+        if (rerollEl) rerollEl.addEventListener("click", function () {
+            sel.seed = -1; sel.status = "pending";
             sel.clipUrl = null; sel.combinedUrl = null; sel.latentUrl = null;
             save();
             SB._startSviExtendChain(shotIdx, overlay);
         });
+        return { fork: fork };
+    }
+
+    if (sel && sel.base) {
+        // Base: shared prompt/frames/enhance/take/newtake/redo wiring (via wireSviPanel)
+        // + mirror to the legacy shot seed fields (used when a fresh _sviSegments is
+        // seeded). The base's only panel-specific field is Keywords.
+        wireSviPanel({ prefix: "svi-base", enhance: SB._enhanceSviBasePrompt, defaultFrames: 81,
+            mirrorPrompt: "_wanSviPrompt", mirrorFrames: "_wanSingleFrames", takeSel: ".svi-base-take-picker" });
+        // Keywords are shot-level (LLM seed), not a per-take field → no fork.
+        var bKw = host.querySelector(".svi-base-keywords");
+        if (bKw) bKw.addEventListener("change", function () { shot._videoKeywords = bKw.value; save(); });
+    }
+
+    if (sel && !sel.base) {
+        // Segment: shared wiring (via wireSviPanel) + the pose picker and Remove
+        // (the base has neither: its pose comes from the shot, and the anchor is
+        // permanent).
+        var seg = wireSviPanel({ prefix: "svi-seg", enhance: SB._enhanceSviSegmentPrompt, defaultFrames: 33,
+            takeSel: ".svi-take-picker" });
+        var poseSel = host.querySelector(".svi-seg-pose");
+        if (poseSel) poseSel.addEventListener("change", function () {
+            seg.fork();
+            sel.poseActionId = poseSel.value || null;
+            if (sel.promptAuto !== false) { sel.prompt = SB._poseDesc2(actions, sel.poseActionId); sel.promptAuto = true; }
+            save(); reRender();
+        });
         var rmBtn = host.querySelector(".svi-seg-remove");
         if (rmBtn) rmBtn.addEventListener("click", function () { SB._removeSviSegment(shot, sel.id); shot._sviEditId = null; save(); reRender(); });
-        var takePick = host.querySelector(".svi-take-picker");
-        if (takePick) takePick.addEventListener("change", function () { SB._setActiveSviBranch(shot, takePick.value); shot._sviEditId = takePick.value; save(); reRender(); });
     }
 };
 
-// Collect the base/root from the WAN fields, validate the active chain, and
-// drive it — updating the shared preview/progress + per-segment status.
+// Set the base/root pose from the shot, validate the active chain (prompts +
+// LoRA mapping), and drive it — updating the shared preview/progress + per-segment
+// status. Base prompt/frames are owned by the base node (filmstrip base panel).
 SB._startSviExtendChain = function (shotIdx, overlay) {
     var shot = SB.state.storyboardShots[shotIdx];
     if (!shot) return;
@@ -1790,16 +1727,12 @@ SB._startSviExtendChain = function (shotIdx, overlay) {
     var path = SB._sviActivePath(segs, shot._sviActiveLeafId);
     var root = path[0];
 
-    // Base/root: pose from the shot; prompt + frames from the WAN fields.
-    var basePromptEl = overlay.querySelector("#shotWanPromptText");
-    var baseFramesEl = overlay.querySelector("#shotWanFrames");
+    // Base/root: pose always comes from the shot. Prompt + frames are now owned
+    // by the base node itself (edited in the filmstrip base panel), so they are no
+    // longer read from the hidden WAN tab fields.
     if (root) {
         root.poseActionId = shot.actionId || null;
         root.poseAncestors = shot.actionAncestors || null;
-        // Only override the base node's seeded prompt/frames if the WAN fields
-        // were actually filled (they're hidden while the filmstrip is open).
-        if (basePromptEl && basePromptEl.value.trim()) root.prompt = basePromptEl.value.trim();
-        if (baseFramesEl && parseInt(baseFramesEl.value, 10)) root.frames = parseInt(baseFramesEl.value, 10);
     }
 
     for (var i = 0; i < path.length; i++) {
@@ -1816,30 +1749,77 @@ SB._startSviExtendChain = function (shotIdx, overlay) {
     }
     SB.saveStoryboardShots(SB.state.storyboardShots);
 
-    // Close the filmstrip takeover (and keep the chrome hidden) so the animated
-    // in-progress preview — which sits in the image area, beneath the filmstrip —
-    // is visible and unobstructed while rendering.
-    if (SB._closeSviFilmstrip) SB._closeSviFilmstrip(overlay, false);
+    // Keep the filmstrip OPEN during generation — the gen preview/progress overlays
+    // sit above it and are hidden on completion. (Previously we closed/reopened the
+    // filmstrip, which desynced the Video tab and left the progress bar stuck.)
+    SB._driveSviExtendChain(shotIdx, overlay, false);
+};
 
-    var statusEl = overlay.querySelector("#sviChainStatus");
-    var genBtn = overlay.querySelector('[data-action="svi-generate-chain"]');
+// Shared driver: set up gen-tracking + the streamed-frame preview animator, wire
+// the chain callbacks (progress / preview / status + finalize), and run the active
+// chain via _runSviExtendChain (which SKIPS already-rendered nodes). Used by the
+// fresh "Generate chain" path (_startSviExtendChain) AND by the page-refresh resume
+// path (_resumeSviExtendChain). `resumed` suppresses the fresh path's
+// force-open-detail + failure alert. `overlay` may be null (resume with no open
+// detail); the finalize resolves the LIVE #shotDetailOverlay and only reopens the
+// filmstrip when it is THIS shot's detail (overlay.dataset.shotIdx), so a
+// background resume can't hijack another shot's open detail.
+SB._driveSviExtendChain = function (shotIdx, overlay, resumed) {
+    var shot = SB.state.storyboardShots[shotIdx];
+    if (!shot) return;
+    var segs = SB._ensureSviSegments(shot);
+    var path = SB._sviActivePath(segs, shot._sviActiveLeafId);
+    var root = path[0];
+    var total = path.length;
+
+    var statusEl = overlay ? overlay.querySelector("#sviChainStatus") : null;
+    var genBtn = overlay ? overlay.querySelector('[data-action="svi-generate-chain"]') : null;
     if (genBtn) genBtn.disabled = true;
     function setStatus(t) { if (statusEl && statusEl.isConnected) statusEl.textContent = t; }
-    function $live(sel) { return document.querySelector(sel); }
-    var total = path.length;
+    function $live(sel) { return (typeof document !== "undefined") ? document.querySelector(sel) : null; }
+
+    // Resolve the live shot-detail overlay, but only when it is THIS shot's detail.
+    function _liveOverlayForShot() {
+        var ov = (overlay && overlay.isConnected) ? overlay
+            : ((typeof document !== "undefined") ? document.getElementById("shotDetailOverlay") : null);
+        return (ov && ov.isConnected && String(ov.dataset.shotIdx) === String(shotIdx)) ? ov : null;
+    }
+
+    // Where the live sampler preview renders. When the filmstrip is OPEN, render it
+    // into the filmstrip HERO (the smaller combined-clip area) so the editor below
+    // stays usable; otherwise (resume with the filmstrip closed) use the full-cover
+    // gen-preview overlay. Returns a container that holds a single <img>.
+    function _livePane() {
+        var fs = $live("#shotSviFilmstrip");
+        if (fs && fs.style.display && fs.style.display !== "none") {
+            var hero = fs.querySelector(".svi-fs-hero");
+            if (hero) {
+                var live = hero.querySelector(".svi-fs-live");
+                if (!live) {
+                    live = document.createElement("div");
+                    live.className = "svi-fs-live";
+                    live.innerHTML = '<span class="svi-fs-live-cap">Live preview</span><img alt="Live preview" />';
+                    hero.appendChild(live);
+                }
+                return live;
+            }
+        }
+        var outer = $live("#shotVideoPreview");
+        if (outer) outer.style.display = "";
+        return outer;
+    }
 
     // Loop the streamed sampler frames (animated preview) like the single-shot
     // WAN path, instead of just swapping the latest frame's src.
     var _previewAnimator = null;
     function _getSviAnim() {
         if (_previewAnimator && _previewAnimator._img && _previewAnimator._img.isConnected) return _previewAnimator;
-        var pc = $live("#shotVideoPreview");
+        var pc = _livePane();
         if (!pc) return null;
-        pc.style.display = "";
-        var pvEl = pc.querySelector("#shotVideoPreviewImg");
-        if (!pvEl || pvEl.tagName !== "IMG") {
-            pc.innerHTML = '<img id="shotVideoPreviewImg" alt="Preview" style="width:100%;height:100%;object-fit:contain;" />';
-            pvEl = pc.querySelector("#shotVideoPreviewImg");
+        var pvEl = pc.querySelector("img");
+        if (!pvEl) {
+            pc.insertAdjacentHTML("beforeend", '<img alt="Live preview" />');
+            pvEl = pc.querySelector("img");
         }
         var oldFrames = _previewAnimator ? _previewAnimator._frames.slice() : null;
         if (_previewAnimator) _previewAnimator.stop();
@@ -1851,12 +1831,39 @@ SB._startSviExtendChain = function (shotIdx, overlay) {
         return _previewAnimator;
     }
 
+    // The filmstrip stays OPEN during generation; the gen preview/progress overlays
+    // sit above it (higher z-index) and are simply hidden on completion — no
+    // close/reopen dance (which desynced the Video tab + left the progress bar
+    // stuck over the editor). Hide the overlays + refresh the filmstrip in place.
+    function _hideGenOverlays() {
+        var p = $live("#shotVideoPreview"); if (p) p.style.display = "none";
+        var pr = $live("#shotVideoProgress"); if (pr) pr.style.display = "none";
+        var fs = $live("#shotSviFilmstrip");
+        var live = fs && fs.querySelector(".svi-fs-live");
+        if (live && live.parentNode) live.parentNode.removeChild(live);
+    }
+    function _showFilmstripResult(ov) {
+        var fs = ov.querySelector("#shotSviFilmstrip");
+        var fsOpen = !!(fs && fs.style.display && fs.style.display !== "none");
+        if (fsOpen) { SB._renderSviExtendEditor(shotIdx, ov); }   // already open → just refresh
+        else if (SB._openSviFilmstrip) { SB._openSviFilmstrip(shotIdx, ov); }  // resume → open it
+    }
+
     SB._startGenTracking("WAN SVI Extend", { source: "shot", shotIdx: shotIdx });
     SB._runSviExtendChain(shotIdx, {
-        onSegmentStart: function (pos) { setStatus("Segment " + (pos + 1) + "/" + total + "…"); },
+        onSegmentStart: function (pos) {
+            setStatus("Segment " + (pos + 1) + "/" + total + "…");
+            // Prep the live preview area (hero overlay when the filmstrip is open;
+            // full-cover overlay otherwise).
+            _livePane();
+        },
         onProgress: function (pos, pct) {
             setStatus("Segment " + (pos + 1) + "/" + total + " — " + pct + "%");
             SB._updateMiniPreviewProgress(pct);
+            // Only show the full-cover progress bar when the filmstrip is CLOSED; when
+            // it's open the % rides #sviChainStatus (so the bar can't cover the editor).
+            var fs = $live("#shotSviFilmstrip");
+            if (fs && fs.style.display && fs.style.display !== "none") return;
             try {
                 var bar = $live("#shotVideoProgress"); if (bar) bar.style.display = "";
                 var fill = $live("#shotVideoProgressFill"); if (fill) fill.style.width = pct + "%";
@@ -1869,15 +1876,11 @@ SB._startSviExtendChain = function (shotIdx, overlay) {
             // VHS executed preview (already-animated gif/webp) — show directly.
             if (pv && pv.fromNode) {
                 try {
-                    var pc = $live("#shotVideoPreview");
+                    var pc = _livePane();
                     if (!pc) return;
-                    pc.style.display = "";
                     if (_previewAnimator) _previewAnimator.stop();
-                    var img = pc.querySelector("#shotVideoPreviewImg");
-                    if (!img || img.tagName !== "IMG") {
-                        pc.innerHTML = '<img id="shotVideoPreviewImg" alt="Preview" style="width:100%;height:100%;object-fit:contain;" />';
-                        img = pc.querySelector("#shotVideoPreviewImg");
-                    }
+                    var img = pc.querySelector("img");
+                    if (!img) { pc.insertAdjacentHTML("beforeend", '<img alt="Live preview" />'); img = pc.querySelector("img"); }
                     img.src = url;
                 } catch (e) {}
                 return;
@@ -1894,7 +1897,6 @@ SB._startSviExtendChain = function (shotIdx, overlay) {
         onAllComplete: function (donePath) {
             SB._endGenTracking();
             if (_previewAnimator) { _previewAnimator.destroy(); _previewAnimator = null; }
-            setStatus("Chain complete");
             // Attach the grown combined clip (deepest node with one) to the shot.
             try {
                 var lastNode = null, p = donePath || [];
@@ -1908,20 +1910,137 @@ SB._startSviExtendChain = function (shotIdx, overlay) {
                     SB.saveStoryboardShots(SB.state.storyboardShots);
                 }
             } catch (e) {}
-            if (genBtn && genBtn.isConnected) genBtn.disabled = false;
-            if (SB.state.activeFeature === "storyboard") {
-                try { var ov = document.getElementById("shotDetailOverlay"); if (ov) ov.remove(); } catch (e) {}
-                SB.renderStoryboardPreview();
+            // Hide the gen overlays so the (still-open) filmstrip shows through,
+            // then refresh board thumbnails + the filmstrip with the new clip.
+            _hideGenOverlays();
+            try { SB.renderStoryboardPreview(); } catch (e) {}
+            var ov = _liveOverlayForShot();
+            if (ov) {
+                _showFilmstripResult(ov);
+                if (SB.toast) SB.toast(resumed ? "Resumed generation finished" : "Segment generated");
+            } else if (!resumed && SB.state.activeFeature === "storyboard") {
+                // Fresh path only: the user navigated away mid-gen — reopen the
+                // detail so they see the result. A background resume stays put.
                 SB._showShotDetail(shotIdx);
             }
         },
         onError: function (pos, err) {
             SB._endGenTracking();
             if (_previewAnimator) { _previewAnimator.destroy(); _previewAnimator = null; }
-            setStatus("Error (seg " + (pos + 1) + "): " + (err && err.message ? err.message : err));
-            if (genBtn && genBtn.isConnected) genBtn.disabled = false;
+            _hideGenOverlays();
+            // Refresh the filmstrip so the user keeps access to the editor + can retry.
+            var ov = _liveOverlayForShot();
+            if (ov) _showFilmstripResult(ov);
+            if (!resumed) alert("Segment " + (pos + 1) + " failed: " + (err && err.message ? err.message : err));
         },
     });
+};
+
+// Finalize a just-restored chain segment onto its node + report chain status.
+// Pure over the segment tree (no DOM/network): finds the node by job.meta.segId,
+// writes its extracted outputs (clip/combined/latent), marks it "done", and
+// returns { node, hasPending, allDone, combinedUrl }. Returns null when the node
+// can't be resolved (caller falls back to the generic restore save). This is the
+// fix for the refresh desync: the generic resume saved the clip to the media step
+// but never wrote it back onto the chain node, so the driver re-rendered the base.
+// Exposed for unit testing.
+SB._sviResumeApply = function (shot, job, result) {
+    if (!shot || !job) return null;
+    var segs = SB._ensureSviSegments(shot);
+    var meta = job.meta || {};
+    var node = SB._sviById(segs, meta.segId);
+    if (!node) return null;
+    var outputs = SB._extractSviSegmentOutputs((result && result.histData) || {}, job.promptId, meta.segmentIndex || 0);
+    var videoFallback = (result && result.videoUrl) || null;
+    node.clipUrl = outputs.clipUrl || videoFallback || node.clipUrl || null;
+    node.combinedUrl = outputs.combinedUrl || videoFallback || node.combinedUrl || null;
+    node.latentUrl = outputs.latentUrl || node.latentUrl || null;
+    node.status = "done";
+    try { SB.saveStoryboardShots(SB.state.storyboardShots); } catch (e) {}
+    var path = SB._sviActivePath(segs, shot._sviActiveLeafId);
+    var hasPending = path.some(function (n) {
+        return !(n.status === "done" && n.combinedUrl && n.latentUrl);
+    });
+    var combinedUrl = null;
+    for (var k = path.length - 1; k >= 0; k--) { if (path[k].combinedUrl) { combinedUrl = path[k].combinedUrl; break; } }
+    return { node: node, hasPending: hasPending, allDone: !hasPending, combinedUrl: combinedUrl };
+};
+
+// Resume an SVI extend chain after a page refresh: finalize the restored segment's
+// node (so the driver no longer thinks it's un-rendered), then drive the active
+// chain — which continues any remaining pending segments, or just finalizes the UI
+// if this was the last. Returns true when it handled the job (so jobs.js skips its
+// generic single-clip save), false to fall back. Called from jobs.js
+// _applyRestoredResult for wan_svi jobs carrying meta.sviExtend.
+SB._resumeSviExtendChain = function (job, result) {
+    if (!job || !job.meta || !job.meta.sviExtend) return false;
+    if (job.shotIdx == null || job.shotIdx < 0) return false;
+    var shot = SB.state.storyboardShots[job.shotIdx];
+    if (!shot) return false;
+    var applied = SB._sviResumeApply(shot, job, result);
+    if (!applied) return false;
+    var liveOverlay = (typeof document !== "undefined") ? document.getElementById("shotDetailOverlay") : null;
+    var overlay = (liveOverlay && String(liveOverlay.dataset.shotIdx) === String(job.shotIdx)) ? liveOverlay : null;
+    SB._driveSviExtendChain(job.shotIdx, overlay, true);
+    return true;
+};
+
+// Subscribe the filmstrip HERO live preview (.svi-fs-live) to a RESUMED in-flight
+// job's frames + progress. After a refresh, restoreActiveJob can only paste the job's
+// old previewUrl — a dead blob: URL — so it never animates until the segment
+// completes. This bridges the live jobs event stream (re-fed by jobs._restore's WS
+// re-track) to the hero preview, animating it during the resumed segment. Self-cleans
+// when the filmstrip/preview is gone (detail closed, switched to LTX) or the job
+// completes (the chain driver then owns the preview for subsequent segments).
+SB._subscribeResumePreview = function (job) {
+    if (!job || !SB.jobs || !SB.jobs.on || typeof document === "undefined") return;
+    var anim = null;
+    var offs = [];
+    function cleanup() {
+        offs.forEach(function (f) { try { f(); } catch (e) {} });
+        offs = [];
+        if (anim) { try { anim.destroy(); } catch (e) {} anim = null; }
+    }
+    // Resolve (creating if needed) the live-preview <img> in the filmstrip hero.
+    // Returns null when the filmstrip isn't open (detail closed / switched to LTX).
+    function liveImg() {
+        var fs = document.getElementById("shotSviFilmstrip");
+        if (!fs || !fs.style.display || fs.style.display === "none") return null;
+        var hero = fs.querySelector(".svi-fs-hero");
+        if (!hero) return null;
+        var live = hero.querySelector(".svi-fs-live");
+        if (!live) {
+            live = document.createElement("div");
+            live.className = "svi-fs-live";
+            live.innerHTML = '<span class="svi-fs-live-cap">Live preview</span><img alt="Live preview" />';
+            hero.appendChild(live);
+        }
+        var img = live.querySelector("img");
+        return (img && img.isConnected) ? img : null;
+    }
+    offs.push(SB.jobs.on("preview", function (j, data) {
+        if (!j || j.id !== job.id || !data || !data.url) return;
+        var img = liveImg();
+        if (!img) { cleanup(); return; }  // filmstrip closed / detail rebuilt
+        if (data.fromNode) {            // VHS gif/webp — show directly
+            if (anim) { try { anim.stop(); } catch (e) {} }
+            img.src = data.url;
+            return;
+        }
+        if (!anim || anim._img !== img) {
+            if (anim) { try { anim.destroy(); } catch (e) {} }
+            anim = new SB.PreviewAnimator(img, { fps: 12 });
+        }
+        anim.addFrame(data.url);
+    }));
+    offs.push(SB.jobs.on("progress", function (j) {
+        if (!j || j.id !== job.id) return;
+        if (!liveImg()) { cleanup(); return; }
+        var st = document.getElementById("sviChainStatus");
+        if (st && st.isConnected) st.textContent = "Resuming… " + (j.percent || 0) + "%";
+    }));
+    offs.push(SB.jobs.on("complete", function (j) { if (j && j.id === job.id) cleanup(); }));
+    offs.push(SB.jobs.on("error", function (j) { if (j && j.id === job.id) cleanup(); }));
 };
 
 

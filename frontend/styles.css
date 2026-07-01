@@ -2811,12 +2811,38 @@ textarea.sc-input { resize: vertical; line-height: 1.4; }
     max-height: 100%;
     object-fit: contain;
 }
+/* Full-cover sampler preview (LTX generator + fallback). The element also carries
+   .shot-video-preview (a small inline box whose rules win on source order), so these
+   ID-scoped rules force it to a full-cover overlay and uncap the image (which
+   .shot-video-preview img otherwise caps at 280px). WAN/SVI previews render in the
+   filmstrip hero (.svi-fs-live) instead. */
+#shotVideoPreview.shot-image-video-preview {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    z-index: 10;
+    background: rgba(0, 0, 0, 0.92);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+#shotVideoPreview #shotVideoPreviewImg {
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+}
+#shotVideoPreview #shotVideoPreviewImg:not([src]),
+#shotVideoPreview #shotVideoPreviewImg[src=""] {
+    display: none;
+}
 .shot-image-video-progress {
     position: absolute;
     bottom: 4rem;
     left: 1rem;
     right: 1rem;
-    z-index: 7;
+    z-index: 11;  /* above the gen preview overlay (z-10) so progress stays visible */
     padding: 0;
 }
 
@@ -4285,6 +4311,20 @@ textarea.sc-input { resize: vertical; line-height: 1.4; }
 }
 .mini-preview-img-wrap img[src=""] {
     display: none;
+}
+.mini-preview-resize {
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    width: 14px;
+    height: 14px;
+    cursor: nwse-resize;
+    border-right: 2px solid rgba(255, 255, 255, 0.35);
+    border-bottom: 2px solid rgba(255, 255, 255, 0.35);
+    border-bottom-right-radius: 0.5rem;
+}
+.mini-preview-resize:hover {
+    border-color: rgba(251, 191, 36, 0.85);
 }
 
 /* ---- Gallery Filters ---- */
@@ -6294,7 +6334,8 @@ textarea.sc-input { resize: vertical; line-height: 1.4; }
     font-family: inherit; font-size: 0.78rem;
 }
 .svi-edit-panel .btn-xs { font-size: 0.66rem; padding: 0.22rem 0.5rem; }
-.svi-seg-enh-status { font-size: 0.66rem; color: var(--yellow-hex, #c9a030); }
+.svi-seg-enh-status,
+.svi-base-enh-status { font-size: 0.66rem; color: var(--yellow-hex, #c9a030); }
 
 /* ── WAN SVI extend — image-area filmstrip takeover ── */
 .svi-filmstrip {
@@ -6309,6 +6350,22 @@ textarea.sc-input { resize: vertical; line-height: 1.4; }
 }
 .svi-fs-hero video, .svi-fs-hero > img { width: 100%; height: 100%; object-fit: contain; }
 .svi-fs-hero-empty { color: rgba(255, 255, 255, 0.4); font-size: 0.8rem; padding: 1rem; text-align: center; }
+/* Live generation preview rendered INTO the hero (not a full-screen takeover), so
+   the editor below stays usable. The low-res sampler frame is scaled up to fill. */
+.svi-fs-live {
+    /* Fill the hero but leave the combined-clip timeline strip at the bottom
+       visible, so the filmstrip's structure stays readable during generation. */
+    position: absolute; top: 0; left: 0; right: 0; bottom: 2.8rem; z-index: 4;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, 0.55);
+}
+.svi-fs-live img { width: 100%; height: 100%; object-fit: contain; }
+.svi-fs-live img:not([src]), .svi-fs-live img[src=""] { display: none; }
+.svi-fs-live-cap {
+    position: absolute; top: 0.5rem; left: 50%; transform: translateX(-50%); z-index: 1;
+    font-size: 0.58rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.6);
+}
 .svi-fs-hero-grad {
     position: absolute; inset: 0; pointer-events: none;
     background: linear-gradient(180deg, rgba(0,0,0,0.45) 0, rgba(0,0,0,0) 24%, rgba(0,0,0,0) 55%, rgba(8,8,12,0.92) 100%);
@@ -6343,5 +6400,70 @@ textarea.sc-input { resize: vertical; line-height: 1.4; }
     color: #eee; border-radius: 99px; padding: 0.25rem 0.6rem; font-size: 0.68rem; cursor: pointer;
 }
 .svi-fs-back:hover { background: rgba(255,255,255,0.16); }
+/* engine switch in the filmstrip header (replaces the old ← Image back button) */
+.svi-fs-engine { flex: 0 0 auto; }
+.svi-fs-engine .wan-engine-btn { font-size: 0.66rem; padding: 0.18rem 0.55rem; }
 /* larger tiles inside the filmstrip takeover */
 .svi-fs-body .svi-tile { min-width: 8.5rem; max-width: 11rem; padding: 0.55rem 0.6rem; }
+
+/* ── Edit-segment panel controls (filmstrip lives outside .shot-drawer, so it
+      needs its own dark form styling) ── */
+.svi-filmstrip .shot-field-label {
+    display: block;
+    margin: 0.4rem 0 0.25rem;
+    font-size: 0.64rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.5);
+}
+.svi-filmstrip .shot-field-label small {
+    font-weight: 600; letter-spacing: 0; text-transform: none; color: rgba(255, 255, 255, 0.38);
+}
+.svi-filmstrip .svi-seg-pose,
+.svi-filmstrip .svi-take-picker,
+.svi-filmstrip .svi-base-take-picker,
+.svi-filmstrip .svi-base-keywords,
+.svi-filmstrip .svi-base-prompt,
+.svi-filmstrip .svi-seg-prompt {
+    width: 100%; box-sizing: border-box;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #eee; border-radius: 0.45rem;
+    padding: 0.42rem 0.55rem; margin: 0 0 0.45rem;
+    font-family: inherit; font-size: 0.78rem; line-height: 1.4;
+}
+.svi-filmstrip .svi-seg-prompt,
+.svi-filmstrip .svi-base-prompt,
+.svi-filmstrip .svi-base-keywords { resize: vertical; min-height: 2.4rem; }
+.svi-filmstrip .svi-seg-frames,
+.svi-filmstrip .svi-base-frames {
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #eee; border-radius: 0.45rem;
+    padding: 0.36rem 0.45rem; font-family: inherit; font-size: 0.78rem;
+}
+.svi-filmstrip .svi-seg-pose:focus,
+.svi-filmstrip .svi-take-picker:focus,
+.svi-filmstrip .svi-base-take-picker:focus,
+.svi-filmstrip .svi-base-keywords:focus,
+.svi-filmstrip .svi-base-prompt:focus,
+.svi-filmstrip .svi-seg-prompt:focus,
+.svi-filmstrip .svi-base-frames:focus,
+.svi-filmstrip .svi-seg-frames:focus {
+    outline: none;
+    border-color: var(--yellow-hex, #c9a030);
+    background: rgba(255, 255, 255, 0.1);
+}
+.svi-filmstrip .svi-seg-pose option,
+.svi-filmstrip .svi-take-picker option,
+.svi-filmstrip .svi-base-take-picker option { background: #1c1c22; color: #eee; }
+.svi-filmstrip .shot-field-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.45rem; }
+/* buttons inside the filmstrip editor (no .shot-drawer overrides reach here) */
+.svi-filmstrip .btn-ghost {
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.82);
+}
+.svi-filmstrip .btn-ghost:hover { background: rgba(255, 255, 255, 0.15); color: #fff; }
+.svi-filmstrip .btn-primary {
+    background: rgba(201, 160, 48, 0.9); border: none; color: #231a00; font-weight: 800;
+}
+.svi-filmstrip .btn-primary:hover { background: rgba(201, 160, 48, 1); }
