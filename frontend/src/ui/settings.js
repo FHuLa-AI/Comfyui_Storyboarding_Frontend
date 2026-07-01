@@ -159,7 +159,8 @@ SB._settingsNodeDefs = function (s, esc, row) {
                     row("CFG", "vidCfg", s.vidCfg, { type: "number", step: 0.1, min: 0 }) +
                     row("FPS", "vidFrameRate", s.vidFrameRate, { type: "number", min: 1 }) +
                     '</div>' +
-                    row("LTX UNET model", "vidLtxModel", s.vidLtxModel, { placeholder: "DasiwaLTX23Lightspeed_treasurechestV1.safetensors" });
+                    row("LTX UNET model", "vidLtxModel", s.vidLtxModel, { placeholder: "DasiwaLTX23Lightspeed_treasurechestV1.safetensors" }) +
+                    row("LLM system prompt", "ltxSystemPrompt", s.ltxSystemPrompt, { textarea: true, hint: "System prompt for the LTX video-prompt LLM. Blank = built-in workflow default." });
             },
         },
         {
@@ -185,7 +186,8 @@ SB._settingsNodeDefs = function (s, esc, row) {
                     '</div>' +
                     row("CRF", "wanCrf", s.wanCrf, { type: "number", min: 0, hint: "Video quality (lower = better, 19 default)" }) +
                     row("High noise UNET", "wanHighNoiseUnet", s.wanHighNoiseUnet, { placeholder: "DasiwaWAN22...HighV10.safetensors" }) +
-                    row("Low noise UNET", "wanLowNoiseUnet", s.wanLowNoiseUnet, { placeholder: "DasiwaWAN22...LowV10.safetensors" });
+                    row("Low noise UNET", "wanLowNoiseUnet", s.wanLowNoiseUnet, { placeholder: "DasiwaWAN22...LowV10.safetensors" }) +
+                    row("Enhance LLM system prompt", "wanSystemPrompt", s.wanSystemPrompt, { textarea: true, hint: "System prompt for the WAN SVI enhance LLM (beats structure). Blank = built-in default." });
             },
         },
         {

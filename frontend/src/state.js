@@ -375,6 +375,9 @@ SB.SETTINGS_DEFAULTS = {
     vidCfg:         1.0,
     vidFrameRate:   30,
     vidLtxModel:    "DasiwaLTX23Lightspeed_treasurechestV1.safetensors",
+    // LTX video-prompt LLM system prompt. Blank = the video_prompt workflow's
+    // built-in node-6 prompt.
+    ltxSystemPrompt: "",
 
     // Workflow node IDs (advanced)
     nodeSeed:            "82",
@@ -424,6 +427,9 @@ SB.SETTINGS_DEFAULTS = {
     wanCrf:                19,
     wanHighNoiseUnet:      "DasiwaWAN22I2V14BTruevision_boundbiteHighV10.safetensors",
     wanLowNoiseUnet:       "DasiwaWAN22I2V14BTruevision_boundbiteLowV10.safetensors",
+    // WAN SVI enhance-LLM system prompt. Blank = the built-in beat-structured
+    // default (SB.WAN_SYSTEM_PROMPT_DEFAULT).
+    wanSystemPrompt:       "",
 
     // Compositions & angles (CSV, used for random path picks)
     compositions: "Full,portrait,negative,iso,diorama",

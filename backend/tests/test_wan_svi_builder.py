@@ -33,7 +33,9 @@ def test_template_loads_with_expected_nodes():
     for nid in ("2315", "2320", "660", "2316", "664", "651", "665",
                 "1884", "2049", "2051", "662", "663", "2318", "646", "30",
                 # BranchingWildcardNode + its text inputs
-                "1899", "2311", "2312", "2004", "2313", "2314"):
+                "1899", "2311", "2312", "2004", "2313", "2314",
+                # End-frame extraction: ImageFromBatch+ / Int / SaveImage
+                "2322", "2323", "2324"):
         assert nid in t, f"node {nid} missing from wan_svi_segment.json"
 
 
@@ -145,16 +147,24 @@ def test_multi_shot_raises():
 def test_chain_template_loads_with_expected_nodes():
     t = _load_chain_template()
     # The 4 added nodes + SaveLatent that the chain relies on.
-    for nid in ("2319", "2322", "2323", "2325", "2326"):
+    for nid in ("2319", "2322", "2323", "2325", "2326",
+                # End-frame extraction: ImageFromBatch+ / SaveImage / Int
+                "2327", "2328", "2329"):
         assert nid in t, f"node {nid} missing from wan_svi_chain_segment.json"
 
 
 def test_segment0_uses_base_template():
-    # Base segment must use the Gen-2 template — none of the chain-only nodes.
+    # Base segment must use the Gen-2 template — none of the chain-only nodes
+    # (VHS_LoadVideo 2325 / grown VHS_VideoCombine 2326). Note: node 2322 now
+    # exists in BOTH templates but as different nodes — ImageFromBatch+ (endframe
+    # extraction) in the base vs LoadLatent in the chain — so it can't be used to
+    # tell them apart.
     wf = build_segment_workflows(
         ["anchor.png"], ["walk"], single_shot_mode="first_frame", segment_index=0)
     g = wf[0]
-    assert "2322" not in g and "2325" not in g, "segment 0 must use the base template"
+    assert "2325" not in g and "2326" not in g, "segment 0 must use the base template"
+    assert g["2322"]["class_type"] == "ImageFromBatch+", \
+        "base node 2322 is the endframe ImageFromBatch, not the chain's LoadLatent"
     assert g["30"]["inputs"]["filename_prefix"] == "SB_svi/segment_000"
 
 
@@ -209,6 +219,31 @@ def test_chain_segment_respects_segment_lengths():
         segment_index=1, prev_latent="p.latent", prev_video="p.mp4",
         segment_lengths=[33])
     assert wf[0]["2316"]["inputs"]["num_frames"] == 33
+
+
+# ── End-frame extraction (Int -> ImageFromBatch last index) ────────────────
+
+def test_segment0_sets_endframe_int_to_last_index():
+    # Base segment: node 2323 (Int) = num_frames - 1 so ImageFromBatch grabs the
+    # last decoded frame; SaveImage node 2324 is present.
+    wf = build_segment_workflows(
+        ["a.png"], ["p"], single_shot_mode="first_frame", segment_lengths=[81])
+    g = wf[0]
+    assert g["2323"]["inputs"]["value"] == 80
+    assert "2324" in g
+
+
+def test_chain_segment_sets_endframe_int_to_last_index():
+    # Chain segment: node 2329 (Int) = num_frames - 1; SaveImage node 2328 present.
+    # Node 2323 is the overlap-blend node here and must NOT get a spurious value.
+    wf = build_segment_workflows(
+        ["a.png"], ["p"], single_shot_mode="first_frame",
+        segment_index=1, prev_latent="p.latent", prev_video="p.mp4",
+        segment_lengths=[33])
+    g = wf[0]
+    assert g["2329"]["inputs"]["value"] == 32
+    assert "2328" in g
+    assert "value" not in g["2323"]["inputs"], "overlap node 2323 must be untouched"
 
 
 if __name__ == "__main__":

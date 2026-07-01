@@ -431,11 +431,12 @@ async def api_wan_svi_chain(request: Request):
 
     Returns: {
         stage, prompt_id, client_id, segment_index, num_segments,
-        uploaded_filenames, output_node, combined_node, latent_node
+        uploaded_filenames, output_node, combined_node, latent_node, endframe_node
     }
     combined_node is "30" for segment 0 (own clip) and "2326" for chain
     segments (grown combined clip); latent_node "2319" is the SaveLatent whose
-    filename should be fed back as prev_latent for the next segment.
+    filename should be fed back as prev_latent for the next segment. endframe_node
+    ("2324" seg 0 / "2328" chain) is the SaveImage of this segment's last frame.
     """
     body = await request.json()
     comfyui_url = comfyui_from_header(request)
@@ -564,6 +565,7 @@ async def api_wan_svi_chain(request: Request):
     # feed that filename back as prev_latent for the next segment.
     is_chain = segment_index >= 1
     combined_node = "2326" if is_chain else "30"
+    endframe_node = "2328" if is_chain else "2324"
     return {
         "stage": "wan_svi_chain_segment" if is_chain else "wan_svi_segment",
         "prompt_id": qr["prompt_id"],
@@ -574,6 +576,7 @@ async def api_wan_svi_chain(request: Request):
         "output_node": combined_node,    # back-compat: primary video output node
         "combined_node": combined_node,  # grown combined clip (own clip on seg 0)
         "latent_node": "2319",           # SaveLatent — feed back as prev_latent
+        "endframe_node": endframe_node,  # SaveImage — last decoded frame of segment
     }
 
 

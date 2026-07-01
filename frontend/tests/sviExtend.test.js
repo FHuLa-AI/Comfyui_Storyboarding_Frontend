@@ -29,6 +29,7 @@ SB.loadSettings = () => ({ compositions: "Full", angles: "side",
 SB.buildCombinedMapping = () => "MAP";
 SB.buildWanLoraMapping = (libs, lvl) => (lvl === "high" ? "HI" : "LO");
 SB.escapeHtml = (s) => String(s == null ? "" : s);
+SB._currentStepImage = (shot) => (shot && shot.imageUrl) || "/shot.png";
 
 const SRC = path.join(__dirname, "..", "src", "ui", "shot-video.js");
 const indirectEval = eval;
@@ -74,6 +75,8 @@ eq(seg1.base, false, "appended segment is not base");
 eq(seg1.poseActionId, "cast", "appended segment pose id");
 eq(seg1.frames, 33, "appended segment default frames 33");
 eq(seg1.prompt, "", "appended segment default empty prompt");
+eq(seg1.anchorSource, "initial", "appended segment default anchorSource = initial");
+eq(seg1.endFrameUrl, null, "appended segment default endFrameUrl = null");
 
 // ── _buildSviSegmentBody ──
 const dims = { width: 1280, height: 720 };
@@ -111,16 +114,20 @@ const hist = { raw: { "pid": { outputs: {
     "30":   { gifs:    [{ filename: "own.mp4",         subfolder: "SB_svi",  type: "output" }] },
     "2326": { gifs:    [{ filename: "combined.mp4",    subfolder: "SB_svi",  type: "output" }] },
     "2319": { latents: [{ filename: "x_00001_.latent", subfolder: "latents", type: "output" }] },
+    "2324": { images:  [{ filename: "endframe_0.png",  subfolder: "",        type: "output" }] },
+    "2328": { images:  [{ filename: "endframe_1.png",  subfolder: "",        type: "output" }] },
 } } } };
 const out0 = SB._extractSviSegmentOutputs(hist, "pid", 0);
 eq(out0.clipUrl, "/view?filename=own.mp4&subfolder=SB_svi&type=output", "seg 0 own clip");
 eq(out0.combinedUrl, out0.clipUrl, "seg 0 combined == own clip");
 eq(out0.latentUrl, "/view?filename=x_00001_.latent&subfolder=latents&type=output", "seg 0 latent");
+eq(out0.endFrameUrl, "/view?filename=endframe_0.png&subfolder=&type=output", "seg 0 end frame (node 2324)");
 
 const out1 = SB._extractSviSegmentOutputs(hist, "pid", 1);
 eq(out1.clipUrl, "/view?filename=own.mp4&subfolder=SB_svi&type=output", "seg 1 own clip (node 30)");
 eq(out1.combinedUrl, "/view?filename=combined.mp4&subfolder=SB_svi&type=output", "seg 1 combined (node 2326)");
 ok(out1.combinedUrl !== out1.clipUrl, "seg 1 combined differs from own clip");
+eq(out1.endFrameUrl, "/view?filename=endframe_1.png&subfolder=&type=output", "seg 1 end frame (node 2328)");
 
 // ── _buildPoseSelectOptions (inline pose picker, Increment 4c-1) ──
 const poseActions = [{ id: "walk", name: "Walking", tag: "walking" },
@@ -282,6 +289,7 @@ eq(legacy._sviActiveLeafId, mig[1].id, "migration sets active leaf to the last n
     const hist = { raw: { "pidBase": { outputs: {
         "30":   { gifs:    [{ filename: "base.mp4",        subfolder: "SB_svi",  type: "output" }] },
         "2319": { latents: [{ filename: "b_00001_.latent", subfolder: "latents", type: "output" }] },
+        "2324": { images:  [{ filename: "base_end.png",    subfolder: "",        type: "output" }] },
     } } } };
 
     // Base + one pending append; resume the BASE (segmentIndex 0).
@@ -296,6 +304,7 @@ eq(legacy._sviActiveLeafId, mig[1].id, "migration sets active leaf to the last n
     eq(base.status, "done", "base marked done on resume (no re-render)");
     eq(base.combinedUrl, "/view?filename=base.mp4&subfolder=SB_svi&type=output", "base combinedUrl = own clip (seg 0)");
     eq(base.latentUrl, "/view?filename=b_00001_.latent&subfolder=latents&type=output", "base latentUrl from node 2319");
+    eq(base.endFrameUrl, "/view?filename=base_end.png&subfolder=&type=output", "base endFrameUrl from node 2324 on resume");
     ok(r1.hasPending === true && r1.allDone === false, "still pending (seg 2 not done)");
 
     // Unknown segId -> null (caller falls back to the generic restore save).
@@ -329,6 +338,59 @@ const acts = [{ id: "cast", name: "Casting", tag: "casting_spell", desc2: "chann
 eq(SB._poseDesc2(acts, "cast"), "channeling magic, arcane circles", "poseDesc2 returns desc2");
 eq(SB._poseDesc2(acts, "idle"), "Idle", "poseDesc2 falls back to name when no desc");
 eq(SB._poseDesc2(acts, null), "", "poseDesc2 empty for null pose");
+
+// ── anchor + LLM-reference resolvers + anchor options (end-frame feature) ──
+(function () {
+    const rs = { actionId: "walk", imageUrl: "/shot.png", _wanSviPrompt: "p0", _wanSingleFrames: 81 };
+    const segs = SB._ensureSviSegments(rs);
+    const base = SB._sviRoot(segs);
+    const seg1 = SB._addSviSegment(rs, "cast", null);   // child of base
+    const seg2 = SB._addSviSegment(rs, "walk", null);   // child of seg1
+
+    // Base always anchors on the shot image.
+    eq(SB._sviResolveAnchorImg(rs, segs, base), "/shot.png", "base anchor = shot image");
+    // Default (anchorSource 'initial'): SVI anchor stays the shot image...
+    eq(SB._sviResolveAnchorImg(rs, segs, seg1), "/shot.png", "default seg anchor = shot image");
+    // ...but the LLM ref defaults to the PREVIOUS segment's end frame when present.
+    base.endFrameUrl = "/end_base.png";
+    eq(SB._sviResolveLlmRef(rs, segs, seg1), "/end_base.png", "seg1 LLM ref = base end frame (parent)");
+    // Parent not rendered yet -> LLM ref falls back to the shot image.
+    eq(SB._sviResolveLlmRef(rs, segs, seg2), "/shot.png", "seg2 LLM ref falls back to shot image (parent not rendered)");
+    seg1.endFrameUrl = "/end_seg1.png";
+    eq(SB._sviResolveLlmRef(rs, segs, seg2), "/end_seg1.png", "seg2 LLM ref = seg1 end frame once rendered");
+
+    // Explicit anchor selection drives the SVI anchor ONLY. The LLM ref is
+    // independent — it always uses the PREVIOUS segment's (parent) end frame, so
+    // prompting stays consistent no matter which anchor image is chosen.
+    seg2.anchorSource = base.id;
+    eq(SB._sviResolveAnchorImg(rs, segs, seg2), "/end_base.png", "explicit anchor -> base end frame");
+    eq(SB._sviResolveLlmRef(rs, segs, seg2), "/end_seg1.png", "LLM ref stays the parent (seg1) end frame regardless of anchor");
+    // Selected anchor with no end frame -> fall back to shot image.
+    base.endFrameUrl = null;
+    eq(SB._sviResolveAnchorImg(rs, segs, seg2), "/shot.png", "selected anchor missing end frame -> shot image");
+    base.endFrameUrl = "/end_base.png";
+
+    // Anchor candidates: "initial" + only PRECEDING rendered nodes (base, seg1) for seg2.
+    const apath = SB._sviActivePath(rs._sviSegments, rs._sviActiveLeafId);
+    const cands = SB._buildAnchorCandidates(apath, seg2, "/shot.png");
+    eq(cands.map(function (c) { return c.value; }), ["initial", base.id, seg1.id], "candidates: initial + preceding rendered nodes");
+    eq(cands[0].imgUrl, "/shot.png", "initial candidate uses the shot image");
+    eq(cands[1].imgUrl, "/end_base.png", "base candidate uses its end frame");
+    eq(cands[1].label, "Base end", "base candidate label");
+    ok(cands.every(function (c) { return c.value !== seg2.id; }), "excludes the node itself + downstream");
+    // A not-yet-rendered preceding node (no endFrameUrl) is skipped.
+    seg1.endFrameUrl = null;
+    eq(SB._buildAnchorCandidates(apath, seg2, "/shot.png").map(function (c) { return c.value; }), ["initial", base.id], "unrendered preceding node is skipped");
+    seg1.endFrameUrl = "/end_seg1.png";
+})();
+
+// ── _systemPromptForEngine (per-engine LLM system prompts) ──
+ok(SB.WAN_SYSTEM_PROMPT_DEFAULT.indexOf("Beat 1") !== -1, "WAN default prompt has the beats structure");
+eq(SB._systemPromptForEngine("wan", {}), SB.WAN_SYSTEM_PROMPT_DEFAULT, "wan blank -> built-in default");
+eq(SB._systemPromptForEngine("wan", { wanSystemPrompt: "custom wan" }), "custom wan", "wan setting overrides");
+eq(SB._systemPromptForEngine("ltx", {}), "", "ltx blank -> empty (workflow default stands)");
+eq(SB._systemPromptForEngine("ltx", { ltxSystemPrompt: "custom ltx" }), "custom ltx", "ltx setting overrides");
+eq(SB._systemPromptForEngine("other", {}), "", "unknown engine -> empty");
 
 // ── report ──
 console.log(`\nsviExtend: ${passed} passed, ${failures.length} failed`);

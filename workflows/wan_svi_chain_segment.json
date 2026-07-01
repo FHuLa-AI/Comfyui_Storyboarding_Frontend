@@ -585,7 +585,10 @@
   },
   "2316": {
     "inputs": {
-      "num_frames": 81,
+      "num_frames": [
+        "2329",
+        0
+      ],
       "motion_latent_count": 1,
       "anchor_samples": [
         "2317",
@@ -749,6 +752,45 @@
     "class_type": "VHS_VideoCombine",
     "_meta": {
       "title": "Video Combine 🎥🅥🅗🅢"
+    }
+  },
+  "2327": {
+    "inputs": {
+      "start": [
+        "2329",
+        0
+      ],
+      "length": 1,
+      "image": [
+        "650",
+        0
+      ]
+    },
+    "class_type": "ImageFromBatch+",
+    "_meta": {
+      "title": "🔧 Image From Batch"
+    }
+  },
+  "2328": {
+    "inputs": {
+      "filename_prefix": "endframe",
+      "images": [
+        "2327",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image"
+    }
+  },
+  "2329": {
+    "inputs": {
+      "value": 81
+    },
+    "class_type": "PrimitiveInt",
+    "_meta": {
+      "title": "Int"
     }
   }
 }

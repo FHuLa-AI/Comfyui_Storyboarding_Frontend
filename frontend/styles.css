@@ -6337,6 +6337,27 @@ textarea.sc-input { resize: vertical; line-height: 1.4; }
 .svi-seg-enh-status,
 .svi-base-enh-status { font-size: 0.66rem; color: var(--yellow-hex, #c9a030); }
 
+/* Per-segment anchor picker: thumbnail strip (click to select, ⛶ = full size) */
+.svi-anchor-strip { display: flex; gap: 0.4rem; flex-wrap: wrap; margin: 0.15rem 0 0.35rem; }
+.svi-anchor-thumb {
+    position: relative; width: 4.2rem; height: 4.2rem; border-radius: 0.4rem; overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.14); cursor: pointer; background: rgba(0, 0, 0, 0.25);
+}
+.svi-anchor-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.svi-anchor-thumb:hover { border-color: rgba(255, 255, 255, 0.3); }
+.svi-anchor-thumb--sel { border-color: var(--yellow-hex, #c9a030); box-shadow: 0 0 0 2px rgba(201, 160, 48, 0.35); }
+.svi-anchor-lab {
+    position: absolute; left: 0; right: 0; bottom: 0; padding: 0.08rem 0.2rem;
+    font-size: 0.54rem; font-weight: 700; text-align: center; color: #fff;
+    background: linear-gradient(to top, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0)); pointer-events: none;
+}
+.svi-anchor-zoom {
+    position: absolute; top: 0.15rem; right: 0.15rem; width: 1.15rem; height: 1.15rem; padding: 0;
+    display: flex; align-items: center; justify-content: center; font-size: 0.7rem; line-height: 1;
+    border: none; border-radius: 0.25rem; cursor: zoom-in; color: #fff; background: rgba(0, 0, 0, 0.55);
+}
+.svi-anchor-zoom:hover { background: rgba(0, 0, 0, 0.8); }
+
 /* ── WAN SVI extend — image-area filmstrip takeover ── */
 .svi-filmstrip {
     position: absolute; inset: 0; z-index: 6;
