@@ -330,6 +330,14 @@ SB.jobs = (function () {
 
             if (job.type === "video" || job.type === "transition" ||
                 job.type === "wan_svi" || job.type === "ltx_chain") {
+                // SVI extend chains resume through their own driver: it writes the
+                // restored segment's outputs back onto the chain node (so the base
+                // isn't re-rendered), continues any remaining segments, and
+                // finalizes the UI. Skip the generic single-clip save when handled.
+                if (job.type === "wan_svi" && job.meta && job.meta.sviExtend &&
+                    SB._resumeSviExtendChain && SB._resumeSviExtendChain(job, result)) {
+                    return;
+                }
                 var videoUrl = result.videoUrl;
                 if (videoUrl) {
                     var step = shot._viewStep || 1;
@@ -551,7 +559,15 @@ SB.jobs = (function () {
     }
 
     function getActive() {
-        return getAll().filter(function (j) { return !j.completedAt && !j.error; });
+        return getAll().filter(function (j) { return isInProgress(j); });
+    }
+
+    // True only while a job is genuinely running — not done, not failed. A
+    // just-completed job lingers in SB.activeJobs for ~1s (see _cleanup) before
+    // it's deleted, so callers that read SB.activeJobs directly must use this to
+    // avoid treating a finished job as still generating.
+    function isInProgress(job) {
+        return !!(job && !job.completedAt && !job.error);
     }
 
     function getById(jobId) { return _jobs[jobId] || null; }
@@ -626,6 +642,7 @@ SB.jobs = (function () {
         restore: _restore,
         getAll: getAll,
         getActive: getActive,
+        isInProgress: isInProgress,
         getById: getById,
         getForShot: getForShot,
         getForEntity: getForEntity,

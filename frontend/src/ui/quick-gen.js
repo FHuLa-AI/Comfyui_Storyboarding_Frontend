@@ -439,8 +439,35 @@ SB._showMiniPreview = function () {
         '</div>' +
         '<div class="mini-preview-img-wrap">' +
             '<img id="miniPreviewImg" src="' + (gen.previewUrl || '') + '" alt="preview" />' +
-        '</div>';
+        '</div>' +
+        '<div class="mini-preview-resize" id="miniPreviewResize" title="Drag to resize"></div>';
+    // Restore the user's last chosen width.
+    try {
+        var savedW = parseInt(SB.db && SB.db.get && SB.db.get("bw_mini_preview_w"), 10);
+        if (savedW && savedW >= 120) overlay.style.width = savedW + "px";
+    } catch (e) {}
     document.body.appendChild(overlay);
+
+    // ── Resize (corner handle, independent of drag-to-move) ──
+    var _resizeState = null;
+    var resizeHandle = overlay.querySelector("#miniPreviewResize");
+    if (resizeHandle) {
+        resizeHandle.addEventListener("mousedown", function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            _resizeState = { startX: e.clientX, startW: overlay.offsetWidth };
+        });
+    }
+    document.addEventListener("mousemove", function (e) {
+        if (!_resizeState) return;
+        var w = Math.max(120, Math.min(560, _resizeState.startW + (e.clientX - _resizeState.startX)));
+        overlay.style.width = w + "px";
+    });
+    document.addEventListener("mouseup", function () {
+        if (!_resizeState) return;
+        _resizeState = null;
+        try { if (SB.db && SB.db.set) SB.db.set("bw_mini_preview_w", String(overlay.offsetWidth)); } catch (e) {}
+    });
 
     // Cancel button — interrupt ComfyUI and clean up
     overlay.querySelector("#miniPreviewCancel").addEventListener("click", function (e) {
@@ -455,6 +482,7 @@ SB._showMiniPreview = function () {
 
     overlay.addEventListener("mousedown", function (e) {
         if (e.target.closest(".mini-preview-dismiss")) return; // let dismiss handle itself
+        if (e.target.closest(".mini-preview-resize")) return;  // resize handle owns this
         e.preventDefault();
         var rect = overlay.getBoundingClientRect();
         _dragState = {

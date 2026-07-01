@@ -259,6 +259,32 @@ function persistedJob(jobId) {
     SB.jobs._applyRestoredResult({ shotIdx: 0, type: "video", meta: {} }, { videoUrl: "v.mp4" });
     eq(vshot.media["1"].videoUrl, "v.mp4", "video: still saves (regression)");
 
+    // Item 1b — SVI extend (wan_svi + meta.sviExtend) delegates to its own resume
+    // driver and SKIPS the generic media-step save (the driver owns writing the
+    // node + the combined clip). Fixes the refresh desync that re-rendered the base.
+    resetSaveMocks();
+    let sviResumeArgs = null;
+    SB._resumeSviExtendChain = (job, result) => { sviResumeArgs = [job, result]; return true; };
+    const sviShot = { _viewStep: 1, media: { "1": { imageUrl: "i.png" } } };
+    SB.state.storyboardShots = [sviShot];
+    SB.jobs._applyRestoredResult(
+        { shotIdx: 0, type: "wan_svi", promptId: "p", meta: { sviExtend: true, segmentIndex: 0, segId: "s1" } },
+        { videoUrl: "should_not_save.mp4" });
+    ok(sviResumeArgs !== null, "sviExtend: delegated to _resumeSviExtendChain");
+    ok(sviShot.media["1"].videoUrl == null, "sviExtend: generic step save skipped (driver owns it)");
+    eq(calls.addVideo.length, 0, "sviExtend: generic addVideo skipped");
+
+    // When the hook declines (returns false), fall back to the generic save.
+    resetSaveMocks();
+    SB._resumeSviExtendChain = () => false;
+    const sviShot2 = { _viewStep: 1, media: { "1": { imageUrl: "i.png" } } };
+    SB.state.storyboardShots = [sviShot2];
+    SB.jobs._applyRestoredResult(
+        { shotIdx: 0, type: "wan_svi", promptId: "p", meta: { sviExtend: true } },
+        { videoUrl: "fallback.mp4" });
+    eq(sviShot2.media["1"].videoUrl, "fallback.mp4", "sviExtend fallback: generic save runs when hook declines");
+    SB._resumeSviExtendChain = undefined;  // don't leak into later items
+
     // Item 2 — shot edits delegate to _autoSaveEditResult with the stripped type.
     const editCases = [
         ["edit_inpaint", "inpaint"],
@@ -366,6 +392,19 @@ function persistedJob(jobId) {
     eq(JSON.stringify(SB.lastStepOutputs["styles:sty1"]["1"]), JSON.stringify(["e1.png"]),
         "entity initial image: lastStepOutputs step 1");
     eq(calls.add[0].params._step, 1, "entity initial image: asset _step = 1");
+})();
+
+// ───────────────────────── Part E — isInProgress gates "generating" UI ─────────────────────────
+// shot-detail's restoreActiveJob reads SB.activeJobs[...] directly as a fallback.
+// A finished job lingers there ~1s before _cleanup deletes it, so restore must
+// use isInProgress to avoid re-disabling the WAN buttons (incl. the Extend
+// launcher) on the rebuild fired from onComplete.
+(function () {
+    ok(SB.jobs.isInProgress({ createdAt: Date.now() }) === true, "isInProgress: running job (no completedAt/error)");
+    ok(SB.jobs.isInProgress({ completedAt: Date.now() }) === false, "isInProgress: completed job is not in progress");
+    ok(SB.jobs.isInProgress({ error: "boom" }) === false, "isInProgress: errored job is not in progress");
+    ok(SB.jobs.isInProgress(null) === false, "isInProgress: null job is not in progress");
+    ok(SB.jobs.isInProgress(undefined) === false, "isInProgress: undefined job is not in progress");
 })();
 
 // ---- report ----

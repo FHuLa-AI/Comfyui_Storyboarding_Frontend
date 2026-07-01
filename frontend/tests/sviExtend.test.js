@@ -166,7 +166,17 @@ eq(JSON.stringify(SB._sviActivePath(tsegs, ts._sviActiveLeafId).map(function (n)
 SB._setActiveSviBranch(ts, a1.id);
 eq(ts._sviActiveLeafId, a1.id, "switching take updates active leaf to a1");
 
-eq(SB._branchSviSegment(ts, root.id), null, "root cannot be branched");
+// The base (root) is NOT special — branching it forks a new root take (use a
+// fresh shot so ts's active-leaf state below is untouched).
+(function () {
+    const rt = { actionId: "walk", _wanSviPrompt: "p", _wanSingleFrames: 81 };
+    SB._ensureSviSegments(rt);
+    const rtRoot = SB._sviRoot(rt._sviSegments);
+    const rtTake = SB._branchSviSegment(rt, rtRoot.id);
+    ok(rtTake && rtTake.base === true && rtTake.parentId == null && rtTake.id !== rtRoot.id,
+       "base (root) branches into a new root take (sibling root)");
+    eq(SB._sviSiblings(rt._sviSegments, rtTake.id).length, 2, "two root takes (siblings)");
+})();
 
 SB._setActiveSviBranch(ts, b1.id);
 SB._removeSviSegment(ts, b1.id);
@@ -183,6 +193,135 @@ const mig = SB._ensureSviSegments(legacy);
 ok(!!(mig[0].id && mig[1].id), "migration assigns ids");
 eq(mig[1].parentId, mig[0].id, "migration links child -> parent (linear)");
 eq(legacy._sviActiveLeafId, mig[1].id, "migration sets active leaf to the last node");
+
+// ── _buildBaseEditorPanel (Increment 1: base segment editor) ──
+(function () {
+    // done + last (base is the only node): both "New take" and in-place "Redo".
+    const h = SB._buildBaseEditorPanel({ poseTag: "walking", keywords: "kw text", prompt: "base p", frames: 81, done: true, isLast: true });
+    ok(h.indexOf("svi-base-prompt") !== -1, "base panel has a prompt textarea");
+    ok(h.indexOf("base p") !== -1, "base panel threads the prompt value");
+    ok(h.indexOf("svi-base-keywords") !== -1, "base panel has a keywords textarea");
+    ok(h.indexOf("kw text") !== -1, "base panel threads the keywords value");
+    ok(h.indexOf("walking") !== -1, "base panel shows the shot pose tag");
+    ok(h.indexOf('value="81"') !== -1, "base panel frames input uses the node frames");
+    ok(h.indexOf("svi-base-enhance") !== -1, "base panel has the LLM enhance button");
+    ok(h.indexOf("svi-base-newtake") !== -1, "New take shown when done");
+    ok(h.indexOf("svi-base-reroll") !== -1, "in-place Redo shown when done + last (only node)");
+    ok(h.indexOf("svi-base-take-picker") === -1, "no take picker for a single base take");
+    // Layout: Keywords → Enhance → Prompt (Enhance generates the prompt FROM keywords).
+    ok(h.indexOf("svi-base-keywords") < h.indexOf("svi-base-enhance") &&
+       h.indexOf("svi-base-enhance") < h.indexOf("svi-base-prompt"),
+       "Enhance sits between Keywords and Prompt (keywords→enhance→prompt)");
+
+    // done but NOT last (base has downstream): New take, but NO in-place Redo.
+    const hMid = SB._buildBaseEditorPanel({ poseTag: "walking", prompt: "p", frames: 81, done: true, isLast: false });
+    ok(hMid.indexOf("svi-base-newtake") !== -1, "New take shown for a done base with downstream");
+    ok(hMid.indexOf("svi-base-reroll") === -1, "in-place Redo hidden when the base has downstream");
+
+    // not done: neither button.
+    const h2 = SB._buildBaseEditorPanel({ poseTag: "walking", prompt: "p", frames: 33, done: false });
+    ok(h2.indexOf("svi-base-newtake") === -1, "no New take when not done");
+    ok(h2.indexOf("svi-base-reroll") === -1, "no Redo when not done");
+    ok(h2.indexOf('value="33"') !== -1, "base panel frames defaults to the passed value");
+
+    const h3 = SB._buildBaseEditorPanel({ poseTag: "walking", prompt: "p", frames: 33, done: true, isLast: true,
+        takes: [{ id: "b1", label: "take 1", selected: true }, { id: "b2", label: "take 2", selected: false }] });
+    ok(h3.indexOf("svi-base-take-picker") !== -1, "take picker shown for >1 base take");
+    ok(h3.indexOf("take 2") !== -1, "take picker lists every base take");
+    ok(h3.indexOf('value="b1" selected') !== -1, "selected base take is marked");
+})();
+
+// ── _buildSviEngineSwitch (Increment 2: filmstrip header engine switch) ──
+(function () {
+    const sw = SB._buildSviEngineSwitch("wan");
+    ok(sw.indexOf('data-svi-engine="ltx"') !== -1, "engine switch has an LTX button");
+    ok(sw.indexOf('data-svi-engine="wan"') !== -1, "engine switch has a WAN button");
+    ok(sw.indexOf('wan-engine-btn--active" data-svi-engine="wan"') !== -1, "WAN marked active when active=wan");
+    ok(sw.indexOf('wan-engine-btn--active" data-svi-engine="ltx"') === -1, "LTX not active when active=wan");
+    const ltx = SB._buildSviEngineSwitch("ltx");
+    ok(ltx.indexOf('wan-engine-btn--active" data-svi-engine="ltx"') !== -1, "LTX marked active when active=ltx");
+    ok(ltx.indexOf('wan-engine-btn--active" data-svi-engine="wan"') === -1, "WAN not active when active=ltx");
+})();
+
+// ── Branching the BASE via _branchSviSegment: forks a new single base take,
+//    preserving the old base + its whole downstream chain ──
+(function () {
+    const bs = { actionId: "walk", _wanSviPrompt: "p0", _wanSingleFrames: 81 };
+    SB._ensureSviSegments(bs);
+
+    // Add + mark a downstream segment as rendered, then branch the base.
+    const seg = SB._addSviSegment(bs, "cast", null);
+    seg.prompt = "cast p"; seg.frames = 33; seg.status = "done";
+    seg.combinedUrl = "/cmb2"; seg.latentUrl = "/lat2";
+    const root0 = SB._sviRoot(bs._sviSegments);
+    root0.status = "done"; root0.clipUrl = "/c"; root0.combinedUrl = "/cmb"; root0.latentUrl = "/lat";
+    const before = bs._sviSegments.length;
+
+    const newBase = SB._branchSviSegment(bs, root0.id);
+    ok(newBase && newBase.base === true && newBase.parentId == null, "new base take is a parentId:null root");
+    ok(newBase.id !== root0.id, "new base take has a fresh id");
+    eq(bs._sviSegments.length, before + 1, "branch adds ONLY a new base (no downstream copies)");
+    eq(newBase.seed, -1, "new base take seed reset to -1");
+    eq(newBase.status, "pending", "new base take is pending");
+    eq(newBase.prompt, root0.prompt, "new base take seeded from the base prompt");
+    eq(newBase.frames, root0.frames, "new base take seeded from the base frames");
+    ok(!newBase.combinedUrl && !newBase.latentUrl, "new base take outputs cleared");
+
+    const np = SB._sviActivePath(bs._sviSegments, bs._sviActiveLeafId);
+    eq(np.length, 1, "new active path is just the new base (user re-extends from it)");
+    eq(np[0].id, newBase.id, "active path is the new base take");
+
+    // Original take (old base + its downstream) preserved; base takes are siblings.
+    ok(!!SB._sviById(bs._sviSegments, root0.id) && !!SB._sviById(bs._sviSegments, seg.id), "original take preserved intact");
+    eq(SB._sviChildren(bs._sviSegments, root0.id).length, 1, "old base still has its downstream segment");
+    eq(SB._sviSiblings(bs._sviSegments, newBase.id).length, 2, "two base takes now (sibling roots)");
+})();
+
+// ── _sviResumeApply (4R: refresh-resume writes outputs back onto the chain node) ──
+(function () {
+    const hist = { raw: { "pidBase": { outputs: {
+        "30":   { gifs:    [{ filename: "base.mp4",        subfolder: "SB_svi",  type: "output" }] },
+        "2319": { latents: [{ filename: "b_00001_.latent", subfolder: "latents", type: "output" }] },
+    } } } };
+
+    // Base + one pending append; resume the BASE (segmentIndex 0).
+    const rs = { actionId: "walk", _wanSviPrompt: "p0", _wanSingleFrames: 81 };
+    SB._ensureSviSegments(rs);
+    const base = SB._sviRoot(rs._sviSegments);
+    const seg2 = SB._addSviSegment(rs, "cast", null); seg2.prompt = "cast p";
+    const r1 = SB._sviResumeApply(rs,
+        { shotIdx: 0, type: "wan_svi", promptId: "pidBase", meta: { sviExtend: true, segmentIndex: 0, segId: base.id } },
+        { histData: hist, videoUrl: "/fallback.mp4" });
+    ok(r1 && r1.node === base, "resumeApply finds the base node by segId");
+    eq(base.status, "done", "base marked done on resume (no re-render)");
+    eq(base.combinedUrl, "/view?filename=base.mp4&subfolder=SB_svi&type=output", "base combinedUrl = own clip (seg 0)");
+    eq(base.latentUrl, "/view?filename=b_00001_.latent&subfolder=latents&type=output", "base latentUrl from node 2319");
+    ok(r1.hasPending === true && r1.allDone === false, "still pending (seg 2 not done)");
+
+    // Unknown segId -> null (caller falls back to the generic restore save).
+    eq(SB._sviResumeApply(rs, { promptId: "x", meta: { sviExtend: true, segId: "nope" } }, {}), null,
+       "resumeApply returns null for an unknown segId");
+
+    // Single base WITH combined+latent -> allDone (driver will just finalize).
+    const rs3 = { actionId: "walk", _wanSviPrompt: "p", _wanSingleFrames: 81 };
+    SB._ensureSviSegments(rs3);
+    const base3 = SB._sviRoot(rs3._sviSegments);
+    const r3 = SB._sviResumeApply(rs3,
+        { shotIdx: 0, promptId: "pidBase", meta: { sviExtend: true, segmentIndex: 0, segId: base3.id } },
+        { histData: hist, videoUrl: "/f.mp4" });
+    ok(r3.allDone === true, "single base with combined+latent -> allDone");
+
+    // videoUrl fallback when histData lacks the nodes; missing latent keeps it
+    // pending (driver re-renders to recover continuity).
+    const rs2 = { actionId: "walk", _wanSviPrompt: "p", _wanSingleFrames: 81 };
+    SB._ensureSviSegments(rs2);
+    const base2 = SB._sviRoot(rs2._sviSegments);
+    const r2 = SB._sviResumeApply(rs2,
+        { shotIdx: 0, promptId: "none", meta: { sviExtend: true, segmentIndex: 0, segId: base2.id } },
+        { histData: {}, videoUrl: "/only.mp4" });
+    eq(base2.combinedUrl, "/only.mp4", "falls back to result.videoUrl when extraction empty");
+    ok(r2.allDone === false, "no latent -> still pending (re-render recovers continuity)");
+})();
 
 // ── _poseDesc2 ──
 const acts = [{ id: "cast", name: "Casting", tag: "casting_spell", desc2: "channeling magic, arcane circles" },
