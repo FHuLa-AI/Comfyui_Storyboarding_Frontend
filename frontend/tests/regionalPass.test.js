@@ -113,4 +113,23 @@ const RESULT = {
 // ── no regions → false, params untouched ────────────────────────────
 {
     const params = {};
-    ok(SB._attachShotRegionParams({ regions: [] }, RESULT, params) === false, "no r
+    ok(SB._attachShotRegionParams({ regions: [] }, RESULT, params) === false, "no regions → false");
+    eq(params, {}, "params untouched");
+}
+
+// ── ONE region → false (separation needs two; a single region only
+//    dilutes guidance — the shot runs the plain direct path instead) ──
+{
+    const params = {};
+    ok(SB._attachShotRegionParams(
+        { regions: [{ characterId: "c1", mask: "m1.png" }] }, RESULT, params) === false,
+        "single region → no regional conditioning");
+    eq(params, {}, "single region: params untouched");
+}
+
+// ── runRegionalPass exported ────────────────────────────────────────
+ok(typeof SB.runRegionalPass === "function", "runRegionalPass exported");
+
+console.log(passed + " passed, " + failures.length + " failed");
+failures.forEach((f) => console.error("  FAIL - " + f));
+process.exit(failures.length ? 1 : 0);

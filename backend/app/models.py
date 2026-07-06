@@ -162,4 +162,20 @@ class WanSviChainParams(BaseModel):
     positive_prompt: Optional[str] = None
     negative_prompt: Optional[str] = None
     seed: Optional[int] = None
-    megapixels: Option
+    megapixels: Optional[float] = None
+    length: Optional[int] = None           # frames per segment (e.g. 41)
+    high_steps: Optional[int] = None
+    low_steps: Optional[int] = None
+    cfg: Optional[float] = None
+    motion_latent_count: Optional[int] = None
+    slots_to_cut: Optional[int] = None
+    frame_rate: Optional[int] = None
+    crf: Optional[int] = None
+    # Model overrides
+    high_noise_unet: Optional[str] = None
+    low_noise_unet: Optional[str] = None
+
+
+class RunPayload(BaseModel):
+    stage: str
+    params: StageParams

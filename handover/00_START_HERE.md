@@ -43,4 +43,13 @@ section is complete unless `_PROGRESS.md` marks it done.
 1. Set `GLOBAL_INSTRUCTIONS.md` as the new project's global/project instructions
    (the working agreement) before starting.
 2. Read `02_PROJECT_HANDOVER.md` top to bottom for the mental model.
-3. Use `01_FILE_INVENTORY.md` + `detail/*.md` to recreate each file (or copy it) with inten
+3. Use `01_FILE_INVENTORY.md` + `detail/*.md` to recreate each file (or copy it) with intent.
+4. Work the "Environment & dependencies" section to install ComfyUI custom nodes
+   + models + Ollama, and the run steps.
+5. The "UNFINISHED / ABANDONED / NOT-STARTED" section is the backlog.
+
+## Why this exists
+
+The current project sits on a mount that serves truncated reads to the agent's
+sandbox for large files, which has made iterative work unreliable. The plan is to
+stand up a fresh project. This handover is the bridge.

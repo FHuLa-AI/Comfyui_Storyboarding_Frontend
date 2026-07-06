@@ -384,6 +384,15 @@ EDIT_INSTRUCT_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
     **_QWEN_EDIT_BASE,
 }
 
+# edit_replace.json — character replacement (M1-HAILMARY). A copy of
+# edit_instruct with the multiple-angles LoRA (node 113) removed (it biases
+# re-angling; replace edits must hold the framing). Same node IDs otherwise,
+# so the base map applies unchanged and _inject_reference_images (encoder 112)
+# keeps working.
+EDIT_REPLACE_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
+    **_QWEN_EDIT_BASE,
+}
+
 # edit_outpaint.json — same as edit_instruct but FluxKontextImageScale (107)
 # is removed.  LoadImage (41) feeds directly into VAEEncode (105) and the
 # TextEncodeQwenImageEditPlus nodes (100, 112).  The param map is identical
@@ -552,6 +561,7 @@ PARAM_MAP: Dict[str, Dict[str, List[Tuple[str, str, str]]]] = {
     "video_transition": VIDEO_TRANSITION_PARAM_MAP,
     "edit_inpaint": EDIT_INPAINT_PARAM_MAP,
     "edit_instruct": EDIT_INSTRUCT_PARAM_MAP,
+    "edit_replace": EDIT_REPLACE_PARAM_MAP,
     "edit_outpaint": EDIT_OUTPAINT_PARAM_MAP,
     "edit_camera": EDIT_CAMERA_PARAM_MAP,
     "sam_segment": SAM_SEGMENT_PARAM_MAP,

@@ -73,4 +73,21 @@ eq(out[0].body, false, "body pass disabled");
 ok(!("face" in out[0]), "face stays on (undefined)");
 eq(out[0].denoise, 0.5, "denoise override applied");
 
-// ── unknown char / maskless region dropped ─────────────────�
+// ── unknown char / maskless region dropped ──────────────────────────
+out = SB.buildDetailRegions({
+    regions: [{ characterId: "zzz", mask: "x.png" }, { characterId: "a", mask: null }],
+    resolvedChars: RCHARS, segments: SEGS,
+});
+eq(out.length, 0, "unknown char + maskless region → nothing");
+
+// ── empty / missing input ───────────────────────────────────────────
+eq(SB.buildDetailRegions({}).length, 0, "no regions → []");
+eq(SB.buildDetailRegions().length, 0, "no opts → []");
+
+// ── report ──────────────────────────────────────────────────────────
+if (failures.length) {
+    console.log("FAIL detailRegions.test.js");
+    failures.forEach((f) => console.log("  x " + f));
+    process.exit(1);
+}
+console.log(`PASS detailRegions.test.js — ${passed} assertions`);

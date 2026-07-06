@@ -1,6 +1,8 @@
 """
 POST /api/edit/inpaint     – Inpaint an image region using Qwen-Image-Edit-2511 + mask.
 POST /api/edit/instruct    – Edit an image using text instructions (Qwen-Image-Edit-2511).
+POST /api/edit/replace     – Replace a generic figure with a referenced character
+                             (M1-HAILMARY; edit_replace.json, reference REQUIRED).
 POST /api/edit/camera      – Change camera angle via Qwen-Image-Edit-2511 + Angles LoRA.
 POST /api/edit/color-paint – Color-on-source editing: composited image (source + painted
                              color regions) sent as a single image with text instruction.
@@ -346,6 +348,85 @@ async def api_edit_instruct(request: Request):
 
     return {
         "stage": "edit_instruct",
+        "prompt_id": qr["prompt_id"],
+        "client_id": qr["client_id"],
+    }
+
+
+@router.post("/api/edit/replace")
+async def api_edit_replace(request: Request):
+    """
+    Replace one (generic) person in the image with the character from the
+    reference image (M1-HAILMARY). Same contract as /api/edit/instruct but
+    loads edit_replace.json (no multiple-angles LoRA — the framing must hold)
+    and the reference image is REQUIRED.
+    Body: {
+        "image_url": str,           // source image (ComfyUI /view URL, data URL or filename)
+        "edit_instruction": str,    // built frontend-side (live prompt iteration)
+        "reference_images": [str],  // 1–2 refs; at least one required
+        "seed": int?, "steps": int?, "cfg": float?, "denoise": float?
+    }
+    """
+    body = await request.json()
+    comfyui_url = comfyui_from_header(request)
+    shared_client_id = client_id_from_header(request)
+    preview_method = preview_method_from_header(request)
+    image_url = body.get("image_url")
+    instruction = body.get("edit_instruction")
+    reference_images = [r for r in (body.get("reference_images") or []) if r]
+
+    if not image_url:
+        return JSONResponse({"error": "image_url is required"}, status_code=400)
+    if not instruction:
+        return JSONResponse({"error": "edit_instruction is required"}, status_code=400)
+    if not reference_images:
+        return JSONResponse({"error": "at least one reference image is required"},
+                            status_code=400)
+
+    params_dict = {}
+    for key, default in QWEN_EDIT_DEFAULTS.items():
+        params_dict[key] = body.get(key, default)
+    params_dict["seed"] = _resolve_seed(body.get("seed"))
+    params_dict["edit_instruction"] = instruction
+
+    params = EditParams(**params_dict)
+
+    async with httpx.AsyncClient() as client:
+        try:
+            source_name = await _upload_image_or_data(client, comfyui_url, image_url,
+                                                       prefix="SB_replace_src")
+        except Exception as e:
+            return JSONResponse({"error": f"Failed to upload image: {e}"}, status_code=500)
+
+        ref_filenames = []
+        for i, ref_url in enumerate(reference_images[:2]):
+            try:
+                ref_name = await _upload_image_or_data(
+                    client, comfyui_url, ref_url, prefix=f"SB_replref{i+1}")
+                ref_filenames.append(ref_name)
+            except Exception as e:
+                return JSONResponse(
+                    {"error": f"Failed to upload reference image {i+1}: {e}"},
+                    status_code=500)
+
+        params.source_image = source_name
+
+        try:
+            graph = load_workflow("edit_replace")
+        except Exception as e:
+            return JSONResponse({"error": f"Failed to load replace workflow: {e}"},
+                                status_code=500)
+
+        apply_param_map(graph, "edit_replace", params)
+        _inject_reference_images(graph, ref_filenames)
+
+        try:
+            qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id, preview_method=preview_method)
+        except httpx.HTTPError as e:
+            return JSONResponse({"error": f"ComfyUI error: {e}"}, status_code=502)
+
+    return {
+        "stage": "edit_replace",
         "prompt_id": qr["prompt_id"],
         "client_id": qr["client_id"],
     }

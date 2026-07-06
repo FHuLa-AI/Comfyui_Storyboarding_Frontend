@@ -412,4 +412,39 @@ function persistedJob(jobId) {
             JSON.stringify(["er" + stepNum + ".png"]),
             "entity refine " + stepNum + ": lastStepOutputs keyed to step");
         eq(calls.add.length, 1, "entity refine " + stepNum + ": asset added");
-        eq(calls.add[0].params._step, stepNum, "entity ref
+        eq(calls.add[0].params._step, stepNum, "entity refine " + stepNum + ": asset _step = step");
+        eq(calls.add[0].type, "image", "entity refine " + stepNum + ": asset type image");
+    });
+
+    // Initial entity image (no _refine) lands in step 1 (regression).
+    resetSaveMocks();
+    SB.jobs._applyRestoredResult(
+        { entityId: "sty1", entityType: "styles", type: "image", meta: {} },
+        { outputs: ["e1.png"] });
+    eq(JSON.stringify(SB.lastStepOutputs["styles:sty1"]["1"]), JSON.stringify(["e1.png"]),
+        "entity initial image: lastStepOutputs step 1");
+    eq(calls.add[0].params._step, 1, "entity initial image: asset _step = 1");
+})();
+
+// ───────────────────────── Part E — isInProgress gates "generating" UI ─────────────────────────
+// shot-detail's restoreActiveJob reads SB.activeJobs[...] directly as a fallback.
+// A finished job lingers there ~1s before _cleanup deletes it, so restore must
+// use isInProgress to avoid re-disabling the WAN buttons (incl. the Extend
+// launcher) on the rebuild fired from onComplete.
+(function () {
+    ok(SB.jobs.isInProgress({ createdAt: Date.now() }) === true, "isInProgress: running job (no completedAt/error)");
+    ok(SB.jobs.isInProgress({ completedAt: Date.now() }) === false, "isInProgress: completed job is not in progress");
+    ok(SB.jobs.isInProgress({ error: "boom" }) === false, "isInProgress: errored job is not in progress");
+    ok(SB.jobs.isInProgress(null) === false, "isInProgress: null job is not in progress");
+    ok(SB.jobs.isInProgress(undefined) === false, "isInProgress: undefined job is not in progress");
+})();
+
+// ---- report ----
+if (failures.length) {
+    console.error(`FAIL — ${failures.length} assertion(s) failed, ${passed} passed:`);
+    failures.forEach((f) => console.error("  ✗ " + f));
+    process.exit(1);
+} else {
+    console.log(`PASS — jobResume: ${passed} assertions passed`);
+    process.exit(0);
+}

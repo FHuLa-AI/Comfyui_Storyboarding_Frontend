@@ -113,4 +113,49 @@ eq(CB.placedPreviewGeom({
 // ── partial overlap: union is the bounding box of both rects ────────
 (function () {
     const g = CB.placedPreviewGeom({
-        cutRectN:  { x: 0.3, y: 0.0, w: 0.4, h: 0.5 }
+        cutRectN:  { x: 0.3, y: 0.0, w: 0.4, h: 0.5 },  // skeleton arm up top
+        maskRectN: { x: 0.2, y: 0.1, w: 0.4, h: 0.7 },  // silhouette lower/left
+        poseCutUrl: "data:x",
+        poseMapW: 1000, poseMapH: 1000,
+    });
+    // union: x 0.2..0.7, y 0.0..0.8
+    ok(!!g, "partial overlap → geometry returned");
+    near(g.boxAR, 0.5 / 0.8, "union bbox aspect (square map)");
+    near(g.img.x, (0.3 - 0.2) / 0.5, "img x within union bbox");
+    near(g.img.y, 0.0, "img y at union top (cut defines it)");
+    near(g.img.w, 0.4 / 0.5, "img w fraction of union bbox");
+    near(g.img.h, 0.5 / 0.8, "img h fraction of union bbox");
+})();
+
+// ── regression: Fredrik's live repro, 2026-07-06 (landscape 650×366 ref,
+//    pose map 2728×1536, all frames AR 1.776). The normalized convention
+//    rendered mask+skeleton ~1.78× vertically stretched vs the real
+//    silhouette ("mask on stage does not match the actual mask"). ──
+(function () {
+    const cp = {
+        cutRectN:  { x: 0.122, y: 0.042, w: 0.710, h: 0.958 },
+        maskRectN: { x: 0.220, y: 0.025, w: 0.603, h: 0.975 },
+        poseCutUrl: "data:x",
+        poseMapW: 2728, poseMapH: 1536,
+    };
+    const g = CB.placedPreviewGeom(cp);
+    // union {x:0.122, y:0.025, w:0.710, h:0.975}; true pixel aspect:
+    const trueAR = (0.710 * 2728) / (0.975 * 1536);   // ≈ 1.293 — landscape
+    near(g.boxAR, trueAR, "live repro: box aspect = TRUE pixel union aspect (~1.293)");
+    ok(g.boxAR > 1, "live repro: arms-spread crop is LANDSCAPE, not portrait");
+    near(g.img.x, 0, "live repro: cut starts at union left");
+    near(g.img.y, (0.042 - 0.025) / 0.975, "live repro: cut y offset");
+    near(g.img.w, 1, "live repro: cut spans full union width");
+    near(g.img.h, 0.958 / 0.975, "live repro: cut spans ~full union height");
+
+    // The box must agree with what the composites do: placementRect called
+    // with the PIXEL crop dims produces the same aspect.
+    const r = CB.placementRect({ x: 0.5, y: 0.5, scale: 0.4 }, 10000, 10000,
+        0.710 * 2728, 0.975 * 1536);
+    ok(Math.abs(r.h / r.w - 1 / g.boxAR) < 2 / r.w,
+        "live repro: preview box aspect matches composite placement rect (within pixel rounding)");
+})();
+
+console.log(passed + " passed, " + failures.length + " failed");
+failures.forEach((f) => console.error("  FAIL - " + f));
+process.exit(failures.length ? 1 : 0);

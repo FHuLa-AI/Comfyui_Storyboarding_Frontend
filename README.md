@@ -307,4 +307,95 @@ All endpoints accept an `x-comfyui-url` header to override the ComfyUI target.
 | POST | `/api/media/probe`, `/frame`, `/concat` | Media service (editor) |
 | GET/POST | `/api/custom-workflows`, `/api/feature-workflows` | User workflows + slot bindings |
 | POST | `/api/export/renpy`, `/api/export/training-data` | Exports |
-|
+| WS | `/ws/comfyui` | Proxied ComfyUI WebSocket (progress/preview) |
+
+---
+
+## Workflow customization
+
+The files in `workflows/` are standard ComfyUI **API-format** exports. To customize:
+1. Build the workflow in ComfyUI and export via *Save (API Format)*.
+2. Replace the corresponding JSON file (edits are read per-generation, no restart), **or better: bind it to a feature slot** (below).
+3. If you replace a bundled file and node IDs changed, update the mapping in `backend/app/param_maps.py`.
+
+The backend injects parameters by node-ID path (e.g. node `"82"` → `inputs.seed`).
+
+### Per-feature workflows (drop a workflow on any feature)
+
+Every feature section in **Settings** (each image architecture, LTX video,
+WAN SVI, showcase, editing, tools) shows workflow slot chips. Drop a ComfyUI
+API-format export onto a slot — a visual map of your workflow opens, the
+feature's required connections are pre-wired by smart suggestion, and anything
+left is bound by tapping the amber chip and then the node it lives on. No node
+IDs, no JSON editing.
+
+Bound slots are **live at runtime**: once a slot shows the green ✓ ("ready"),
+generation for that feature loads YOUR workflow and injects parameters through
+your bindings instead of the bundled workflow + `param_maps.py`. Exception:
+the **chain-builder stages** (LTX chain, WAN SVI segment/chain) programmatically
+rebuild their graphs node-by-node, so their slots are store-only for now.
+Bindings live in `backend/data/feature_workflows.json`; role specs are
+generated from `backend/app/param_maps.py`, so they always match what the app
+injects.
+
+### Multiple characters per shot
+
+Use the **shot composer** (shelf + stage): drag cast members onto the stage,
+place and scale their pose skeletons, and give each a "what are they doing"
+line. Every placed character becomes a masked region (Attention Couple on
+Illustrious, masked prompting elsewhere), per-actor control maps are clipped
+to each subject's SAM mask, and every character's LoRAs apply. On the Board,
+character cards still support star/extras casting; old single-character shots
+keep working untouched.
+
+### Editor (timeline v1)
+
+The **Editor** dock feature assembles generated clips into a film: tap clips
+in the bin to add them to a frame-proportional timeline, drag to reorder,
+preview with a frame-accurate counter, and **Export film** (ffmpeg concat —
+stream-copy when codecs match, re-encode fallback). Clip metadata
+(fps/frames/duration) is probed automatically by the media service
+(`/api/media/probe|frame|concat`); ffmpeg is found on PATH or via
+`pip install imageio-ffmpeg`.
+
+### Reference preprocessing + vid2vid
+
+`POST /api/preprocess/{pose|depth|lineart|canny}` extracts guidance maps from
+a reference image (bundled starters require `comfyui_controlnet_aux`; swap via
+the feature slots). `POST /api/video/vid2vid` restyles a video through a
+user-supplied workflow — bind yours to the Vid2vid slot in Settings.
+
+### Custom workflows (import your own — "app mode" style)
+
+Beyond replacing the built-in workflow files, you can import **any** ComfyUI
+workflow and run it from inside SB Studio:
+
+1. In ComfyUI: *File > Export (API)* your workflow.
+2. In SB Studio: **Settings → Custom Workflows → Import workflow JSON**.
+3. Bind inputs: pick which node widgets to expose as named parameters
+   (text / number / seed / boolean / image / video) — like ComfyUI's app mode.
+   Image/video inputs accept file uploads, URLs, or ComfyUI input filenames.
+4. Bind outputs: pick the nodes whose results to collect (image / video / text).
+5. Hit **Run** — the form is generated from your bindings, progress is tracked
+   through the shared job system (survives navigation and page refresh), and
+   results land in the asset registry.
+
+Seed inputs follow the app-wide convention: `-1` is resolved to a real random
+seed per run and the resolved value is reported back, so results stay
+reproducible.
+
+**Templates**: *Settings → Custom Workflows → Add from template* ships starter
+workflows for reference-based composition — pose (DWPose), depth
+(Depth Anything V2), lineart and Canny extraction (all requiring the
+`comfyui_controlnet_aux` node pack) plus a background remover (WAS Node
+Suite). If your installed node versions differ, export your own variant and
+rebind — the binding system is version-agnostic.
+
+Definitions are stored server-side in `backend/data/custom_workflows.json`;
+bundled templates live in `workflows/templates/*.sbwf.json`.
+
+---
+
+## License
+
+Provided as-is for personal and creative use.

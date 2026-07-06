@@ -216,4 +216,3 @@ if (failures.length) {
     process.exit(1);
 }
 console.log(`All ${passed} assertions passed ✔`);
-             

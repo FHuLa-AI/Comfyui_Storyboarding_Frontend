@@ -218,4 +218,107 @@ for d in det_ids:
 # detectors reused by model_name; hand denoise lower than face/body
 faces = [d for d in det_ids
          if g[g[d]["inputs"]["segs"][0]].get("class_type") == "ImpactSegsAndMask"
-         and g[g
+         and g[g[g[d]["inputs"]["segs"][0]]["inputs"]["segs"][0]]["inputs"]["bbox_detector"] == ["62", 0]]
+hands = [d for d in det_ids
+         if g[g[d]["inputs"]["segs"][0]].get("class_type") == "ImpactSegsAndMask"
+         and g[g[g[d]["inputs"]["segs"][0]]["inputs"]["segs"][0]]["inputs"]["bbox_detector"] == ["61", 0]]
+eq(len(faces), 2, "two face detailers (detector 62)")
+eq(len(hands), 2, "two hand detailers (detector 61)")
+ok(all(g[d]["inputs"]["denoise"] == 0.25 for d in hands), "hand denoise = 0.25")
+ok(all(g[d]["inputs"]["denoise"] == 0.4 for d in faces), "face denoise = 0.4 (repair)")
+# Reference 04-1: hands sample at CFG 1; body/face inherit the template's cfg.
+ok(all(g[d]["inputs"]["cfg"] == 1.0 for d in hands), "hand cfg = 1.0 (reference)")
+ok(all(g[d]["inputs"]["cfg"] == ["25", 0] for d in faces), "face cfg inherited (25)")
+# IDENTITY pass (layout-base architecture): the body pass defaults to 0.65 —
+# strong enough for the character LoRA to establish identity — at high inpaint
+# resolution (guide 768 / max 1536 on EVERY pass).
+bodies = [d for d in det_ids
+          if g[g[d]["inputs"]["segs"][0]].get("class_type") == "MaskToSEGS"]
+eq(len(bodies), 2, "two body/identity detailers")
+ok(all(g[d]["inputs"]["denoise"] == 0.65 for d in bodies), "body denoise = 0.65 (identity)")
+ok(all(g[d]["inputs"]["guide_size"] == 768 and g[d]["inputs"]["max_size"] == 1536
+       for d in det_ids), "identity sizing: guide 768 / max 1536 on every pass")
+
+# chain is linear: exactly one head on the base image, SaveImage on the tail
+det_set = set(det_ids)
+heads = [d for d in det_ids if g[d]["inputs"]["image"] == ["69", 0]]
+eq(len(heads), 1, "exactly one detailer reads the base image (69)")
+ok(g[g[heads[0]]["inputs"]["segs"][0]]["class_type"] == "MaskToSEGS",
+   "head detailer is a full-body (MaskToSEGS) pass")
+non_head = [d for d in det_ids if d not in heads]
+ok(all(g[d]["inputs"]["image"][0] in det_set for d in non_head),
+   "every non-head detailer chains off another detailer")
+save_src = g["109"]["inputs"]["images"]
+ok(save_src[0] in det_set and g[save_src[0]]["inputs"]["denoise"] == 0.25,
+   "SaveImage points at the tail detailer (last = a hand pass)")
+
+# ── per-character toggles honoured (face only) ──────────────────────
+g = sbase()
+build_detailers(g, {"detail_regions": [
+    {"mask": "m1.png", "prompt": "solo", "loras": [], "body": False, "face": True, "hand": False},
+]})
+eq(len(classes(g, "DetailerForEach")), 1, "face-only → single detailer")
+eq(len(sb(g, "MaskToSEGS")), 0, "no body pass when body=False")
+eq(len(sb(g, "BboxDetectorSEGS")), 1, "one detector (face) when face-only")
+ok(no_dangling(g), "face-only: no dangling refs")
+
+# ── opt-in EYES pass (reference face→eyes→hands; needs bbox/Eyes.pt) ─
+g = sbase()
+build_detailers(g, {"detail_regions": [
+    dict(D2[0], eyes=True), D2[1],   # only char 1 opts in
+]})
+eq(len(classes(g, "DetailerForEach")), 7, "2×(body+face+hand) + 1 eyes = 7")
+_eyes_prov = [k for k in sb(g, "UltralyticsDetectorProvider")
+              if g[k]["inputs"].get("model_name") == "bbox/Eyes.pt"]
+eq(len(_eyes_prov), 1, "one Eyes.pt detector provider (lazy, shared)")
+_eyes_dets = [d for d in classes(g, "DetailerForEach")
+              if g[g[d]["inputs"]["segs"][0]].get("class_type") == "ImpactSegsAndMask"
+              and g[g[g[d]["inputs"]["segs"][0]]["inputs"]["segs"][0]]["inputs"]
+                     ["bbox_detector"] == [_eyes_prov[0], 0]]
+eq(len(_eyes_dets), 1, "one eyes detailer (opt-in char only)")
+eq(g[_eyes_dets[0]]["inputs"]["denoise"], 0.45, "eyes denoise = 0.45 (reference)")
+eq(g[_eyes_dets[0]]["inputs"]["steps"], 20, "eyes steps = 20")
+ok(no_dangling(g), "eyes: no dangling refs")
+
+# ── build_mask_debug: 1:1 parity with the identity-pass mask math ────
+dbg = build_mask_debug({"detail_regions": D2, "input_image": "step2.png"})
+# 2 chars × (identity box + face gate) = 4 outputs
+eq(len(classes(dbg, "SaveImage")), 4, "mask debug: 4 output images (2 chars × 2 kinds)")
+eq(len(classes(dbg, "MaskToImage")), 4, "mask debug: one MaskToImage per output")
+_prefixes = sorted(dbg[k]["inputs"]["filename_prefix"] for k in classes(dbg, "SaveImage"))
+eq(_prefixes, ["SB_maskdbg/1_face", "SB_maskdbg/1_identity",
+               "SB_maskdbg/2_face", "SB_maskdbg/2_identity"],
+   "mask debug: labeled per char + kind")
+# The mask math mirrors build_detailers exactly: same soft blur (30/20),
+# same bbox squaring, same soft-subtraction, same size probe.
+_dbg_blurs = classes(dbg, "ImpactGaussianBlurMask")
+eq(len(_dbg_blurs), 4, "mask debug: 2 softs + 2 feathers (parity)")
+ok(all(dbg[k]["inputs"]["kernel_size"] == 30 and dbg[k]["inputs"]["sigma"] == 20
+       for k in _dbg_blurs), "mask debug: blur 30/20 (parity)")
+_dbg_grows = classes(dbg, "GrowMask")
+eq(len(_dbg_grows), 2, "mask debug: one grown identity mask per char (parity)")
+ok(all(dbg[k]["inputs"]["expand"] == 48 for k in _dbg_grows),
+   "mask debug: identity margin 48px (parity)")
+_dbg_subs = classes(dbg, "MaskComposite")
+eq(len(_dbg_subs), 4, "mask debug: 2 face + 2 box subtracts (parity)")
+ok(all(dbg[dbg[k]["inputs"]["source"][0]]["class_type"] == "ImpactGaussianBlurMask"
+       for k in _dbg_subs), "mask debug: subtracts use the SOFT masks (parity)")
+_dbg_scales = classes(dbg, "ImageScale")
+_dbg_info = classes(dbg, "ImpactImageInfo")
+eq(len(_dbg_info), 1, "mask debug: one size probe")
+ok(all(dbg[k]["inputs"]["width"] == [_dbg_info[0], 2] and
+       dbg[k]["inputs"]["height"] == [_dbg_info[0], 1] for k in _dbg_scales),
+   "mask debug: masks sized to the refine image (parity)")
+ok(no_dangling(dbg), "mask debug: no dangling refs")
+
+# ── FaceDetailer missing → no-op (can't find the template) ──────────
+g = {"109": {"class_type": "SaveImage", "inputs": {"images": ["1", 0]}}}
+eq(build_detailers(g, {"detail_regions": D2}), False, "no FaceDetailer template → no-op")
+
+# ── report ──────────────────────────────────────────────────────────
+if failures:
+    print("FAIL test_detailers.py")
+    for f in failures:
+        print("  x " + f)
+    sys.exit(1)
+print(f"PASS test_detailers.py — {passed} assertions")

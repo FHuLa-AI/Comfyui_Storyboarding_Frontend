@@ -133,4 +133,18 @@ async def api_queue(request: Request, payload: RunPayload):
         try:
             qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id, preview_method=preview_method)
         except httpx.HTTPError as e:
-            return JSONResponse({"error": f"ComfyUI error: {e}"}, st
+            return JSONResponse({"error": f"ComfyUI error: {e}"}, status_code=502)
+
+    result = {
+        "stage": stage,
+        "prompt_id": qr["prompt_id"],
+        "client_id": qr["client_id"],
+        "seed": getattr(params, "seed", None),
+        "attention_couple_built": bool(ac_built),
+    }
+
+    # Return the latent prefix so the frontend can pass it to step 2
+    if latent_prefix:
+        result["latent_prefix"] = latent_prefix
+
+    return result

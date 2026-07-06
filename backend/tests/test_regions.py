@@ -165,4 +165,125 @@ inv = classes(g, "InvertMask")[0]
 eq(g[inv]["inputs"]["mask"], [adds[0], 0], "InvertMask fed by the union")
 ok(no_dangling(g), "two+bg: no dangling refs")
 
-# ── no background → no invert / union / b
+# ── no background → no invert / union / bg node ─────────────────────
+g = zbase()
+build_regions(g, {"regions": R1})
+ok(not classes(g, "InvertMask") and not classes(g, "MaskComposite"),
+   "no background → no InvertMask/MaskComposite")
+gc = g["19"]["inputs"]["conditioning"]
+ok(g[gc[0]]["inputs"]["cond_NEW"] == ["29", 0], "no bg: guider still on the style layer")
+ok(no_dangling(g), "no-bg: no dangling refs")
+
+# ── illustrious: style layer + anchor = ConditioningAverage 105 ─────
+g = ibase()
+build_regions(g, {"regions": R1, "background_prompt": "courtyard"})
+gc = g["19"]["inputs"]["positive"]
+ok(g[gc[0]]["inputs"]["cond_NEW"] == ["105", 0], "illustrious: style layer = ConditioningAverage 105")
+eq(g["105"]["inputs"]["conditioning_to"], ["29", 0], "illustrious: 105 base intact")
+ok(no_dangling(g), "illustrious: no dangling refs")
+
+# ── Attention Couple path (A8R8, illustrious) ───────────────────────
+def acbase(positive="242"):
+    return {
+        "29": {"class_type": "BNK_CLIPTextEncodeAdvanced", "inputs": {"clip": ["37", 1]}},
+        "37": {"class_type": "CR Apply LoRA Stack", "inputs": {"model": ["83", 0], "clip": ["34", 0]}},
+        "34": {"class_type": "CLIPSetLastLayer", "inputs": {"clip": ["83", 1]}},
+        "83": {"class_type": "CheckpointLoaderSimple", "inputs": {}},
+        # The control apply consumes the base positive — build_regions must
+        # splice the combined regional chain in here.
+        positive: {"class_type": "ControlNetApplyAdvanced", "inputs": {"positive": ["29", 0]}},
+        "102": {"class_type": "ConditioningAverage", "inputs": {}},
+        "19": {"class_type": "CFGGuider",
+               "inputs": {"model": ["37", 0], "positive": [positive, 0], "negative": ["102", 0]}},
+    }
+
+
+# Region 1 carries a LoRA so the hook path is exercised. Per-region LoRAs are
+# THE POINT of the A8R8 rework: the conds stay in the positive, so core applies
+# the cond-attached hooks in the main sampler.
+R2L = [dict(R2[0], loras=[{"path": "lyra.safetensors", "strength": 1.0}]), R2[1]]
+
+g = acbase()
+eq(build_attention_couple(g, {"regions": R2L}), False, "AC: no flag → no-op")
+g = acbase()
+eq(build_attention_couple(g, {"regions": R2L, "attention_couple": True,
+                              "background_prompt": "courtyard",   # must be IGNORED under AC
+                              "width": 1536, "height": 1024}), True, "AC built")
+
+# Reference-exact: region conds run set_cond_area 'default' under AC (the
+# masked path keeps 'mask bounds'), and there is NO background layer even
+# when a background_prompt is supplied (scene text lives in the base).
+_ac_setps = classes(g, "ConditioningSetProperties") + classes(g, "ConditioningSetPropertiesAndCombine")
+_areas = sorted(set(g[k]["inputs"].get("set_cond_area") for k in _ac_setps
+                    if "mask" in g[k]["inputs"]))
+eq(_areas, ["default"], "AC: masked region conds use set_cond_area 'default'")
+eq(classes(g, "InvertMask"), [], "AC: no background layer (background_prompt ignored)")
+
+ok(not classes(g, "AttentionCouplePPM"), "AC: ppm node GONE (A8R8 wiring)")
+regions_n = classes(g, "AttentionCoupleRegion")
+eq(len(regions_n), 2, "one AttentionCoupleRegion per region")
+for rid in regions_n:
+    ri = g[rid]["inputs"]
+    ok(g[ri["cond"][0]]["class_type"] == "CLIPTextEncode", "AC region cond = region encode")
+    eq(ri["weight"], 0.8, "AC region default weight 0.8")
+# Back region's AC mask = blur minus the in-front region; front's = raw blur.
+ac_mask_classes = sorted(g[g[rid]["inputs"]["mask"][0]]["class_type"] for rid in regions_n)
+eq(ac_mask_classes, ["ImpactGaussianBlurMask", "MaskComposite"],
+   "AC masks: front raw blur + back overlap-subtracted")
+
+regs = classes(g, "AttentionCoupleRegions")
+eq(len(regs), 1, "one AttentionCoupleRegions")
+eq(sorted(g[regs[0]]["inputs"].keys()), ["region_1", "region_2"], "regions gathered as region_1/region_2")
+
+acs = classes(g, "AttentionCouple")
+eq(len(acs), 1, "one AttentionCouple patch")
+aci = g[acs[0]]["inputs"]
+eq(aci["model"], ["37", 0], "AC model = the original model source")
+eq(aci["base_prompt"], ["29", 0], "AC base_prompt = the anchor cond")
+eq(aci["regions"], [regs[0], 0], "AC regions = the gathered regions")
+eq(aci["global_prompt_weight"], 0.9, "AC global prompt weight 0.9")
+eq(aci["width"], 1536, "AC width = generation width")
+eq(aci["height"], 1024, "AC height = generation height")
+eq(g["19"]["inputs"]["model"], [acs[0], 0], "AC patches the guider's model")
+
+# The regional combine chain must be spliced INTO THE POSITIVE (that's what
+# makes the LoRA hooks fire) — WITH the whole-frame base layer kept on top.
+# (A regions-only positive was tried 2026-07-06 and produced degenerate
+# output: the reference regional pass is img2img on a base image, so sparse
+# masked conds work there; we sample from scratch — any pixel no cond covers
+# breaks. Coverage = base layer + regions + inverted-union background; the
+# FRONTEND keeps scene action/location OUT of the base text under AC so the
+# whole-frame layer is style/quality only and can't fight the region conds.)
+cn_pos = g["242"]["inputs"]["positive"]
+ok(g[cn_pos[0]]["class_type"] == "ConditioningSetPropertiesAndCombine"
+   and g[cn_pos[0]]["inputs"].get("cond_NEW") == ["29", 0]
+   and "mask" not in g[cn_pos[0]]["inputs"],
+   "AC: whole-frame base layer on top of the region chain (full coverage)")
+ok(g[g[cn_pos[0]]["inputs"]["cond"][0]]["inputs"].get("mask") is not None,
+   "AC: the base layer stacks on the MASKED region chain")
+
+hooks = classes(g, "CreateHookLora")
+eq(len(hooks), 1, "AC: region LoRA hook present")
+sch = classes(g, "SetClipHooks")
+ok(len(sch) == 1, "AC: one SetClipHooks (hooked clip)")
+# The lora region's AttentionCoupleRegion cond must encode with the hooked clip;
+# the lora-less region with the plain clip.
+hooked = [rid for rid in regions_n if g[g[rid]["inputs"]["cond"][0]]["inputs"]["clip"] == [sch[0], 0]]
+plain = [rid for rid in regions_n if g[g[rid]["inputs"]["cond"][0]]["inputs"]["clip"] == ["37", 1]]
+eq(len(hooked), 1, "AC: hooked clip feeds the lora region's encode")
+eq(len(plain), 1, "AC: lora-less region encodes with the plain clip")
+ok(no_dangling(g), "AC: no dangling refs")
+
+# ── AC defaults: width/height fall back to 1024 ─────────────────────
+g = acbase()
+build_attention_couple(g, {"regions": R2L, "attention_couple": True})
+aci = g[classes(g, "AttentionCouple")[0]]["inputs"]
+eq([aci["width"], aci["height"]], [1024, 1024], "AC dims default to 1024")
+
+# ── report ──────────────────────────────────────────────────────────
+if failures:
+    print("FAIL test_regions.py")
+    for f in failures:
+        print("  x " + f)
+    sys.exit(1)
+print(f"PASS test_regions.py — {passed} assertions")

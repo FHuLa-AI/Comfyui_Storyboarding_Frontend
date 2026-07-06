@@ -29,6 +29,9 @@ WORKFLOW_FILES: Dict[str, str] = {
     "video_transition": os.path.join(PROJECT_DIR, "workflows", "video_transition.json"),
     "edit_inpaint": os.path.join(PROJECT_DIR, "workflows", "edit_inpaint.json"),
     "edit_instruct": os.path.join(PROJECT_DIR, "workflows", "edit_instruct.json"),
+    # Character replacement (M1-HAILMARY): edit_instruct minus the
+    # multiple-angles LoRA — swaps a generic figure for a referenced character.
+    "edit_replace": os.path.join(PROJECT_DIR, "workflows", "edit_replace.json"),
     "edit_camera": os.path.join(PROJECT_DIR, "workflows", "edit_camera.json"),
     "edit_outpaint": os.path.join(PROJECT_DIR, "workflows", "edit_outpaint.json"),
     # Swappable workflows — user exports from ComfyUI and drops in workflows/
@@ -89,6 +92,7 @@ STAGE_ROOTS: Dict[str, List[str]] = {
     "video_transition": ["75"],     # SaveVideo node (same as video_single)
     "edit_inpaint": ["9"],
     "edit_instruct": ["9"],
+    "edit_replace": ["9"],       # same output as edit_instruct
     "edit_camera": ["9"],
     "edit_color_paint": ["9"],   # same output as edit_instruct
     "edit_outpaint": ["9"],      # same output as edit_instruct
@@ -180,4 +184,3 @@ SHOWCASE_CHUNK_FRAMES = (SHOWCASE_FRAME_COUNT - 1) // SHOWCASE_CHUNK_OUTPUTS  # 
 # the conditioning latent (temporal 65) won't match the chunk latent (temporal 17)
 # and sampling errors with a tensor-size mismatch. Also lost in the workflow split.
 SHOWCASE_CHUNK_LENGTH = SHOWCASE_CHUNK_FRAMES + 1  # 65
-                                       

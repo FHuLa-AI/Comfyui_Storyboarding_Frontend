@@ -270,4 +270,28 @@ ComfyUI must be a **v3-node-API** build. AC (ppm) and SAM3 need recent ComfyUI.
 
 **This handover's detail appendices** (`handover/detail/`):
 `repo_docs_digest.md`, `backend_routes.md`, `backend_core.md`, `workflows.md`,
-`frontend_core.md`, `frontend_ui_generation.md`, `frontend_ui_video_wo
+`frontend_core.md`, `frontend_ui_generation.md`, `frontend_ui_video_workflows.md`,
+`frontend_tests.md`.
+
+**Agent memories** (NOT in the repo — the durable knowledge; each is transcribed
+above where relevant): seed-randomization-convention, file-tools-only-no-bash-on-project,
+storyboard-git-user-terminal-only, universal-job-resume, storyboard-retire-variants,
+storyboard-base-model-overhaul, live-preview-survives-rerender, storyboard-public-release,
+storyboard-svi-extend-ui, storyboard-svi-endframe, headless-render-recipe,
+storyboard-custom-workflows, storyboard-ui-philosophy, storyboard-shot-workshop-plan,
+storyboard-sam3-split, storyboard-krea2-arch, storyboard-per-actor-controlnets,
+storyboard-composition-control-plan, storyboard-attention-couple, storyboard-bw-retired,
+storyboard-regional-lora-detailer, storyboard-control-frame-coherence (reverted),
+fredrik-comm-style.
+
+---
+
+## 11. What to VERIFY when rebuilding (open questions surfaced during documentation)
+
+- The `BranchingWildcardNode` custom node source location (used by video paths; must ship).
+- The real ControlNet model filenames for illustrious union CN (current JSON name looks truncated) + wire z-image's missing VAE.
+- Which WAN unet (GGUF vs safetensors) the SVI reference path should use.
+- Reconcile the two `WAN_SVI_DEFAULTS`.
+- Confirm `routes/export.py` export target (Ren'Py?) is complete.
+- Pin `requirements.txt`.
+- Fix `buildSheetCells.test.js` to current refsheet spec.

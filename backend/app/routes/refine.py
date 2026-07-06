@@ -285,4 +285,143 @@ async def api_refine_step2(request: Request):
 
         # Per-character detail pass (regional LoRA isolation): when the shot has
         # detail_regions, swap the whole-frame FaceDetailers for a per-character
-        # Deta
+        # DetailerForEach chain. No-op when detail_regions is empty or the arch's
+        # second pass has no FaceDetailer template.
+        build_detailers(graph, params)
+
+        try:
+            qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id, preview_method=preview_method)
+        except httpx.HTTPError as e:
+            return JSONResponse({"error": f"ComfyUI error queuing step 2: {e}"}, status_code=502)
+
+    return {
+        "step": 2,
+        "prompt_id": qr["prompt_id"],
+        "client_id": qr["client_id"],
+    }
+
+
+@router.post("/api/refine/preview_masks")
+async def api_refine_preview_masks(request: Request):
+    """
+    Debug: render the EXACT masks the identity pass will use (per character:
+    the soft-subtracted identity box + the face gate) as images, without any
+    sampling. Body: { "params": StageParams } where params carries
+    detail_regions (data-URL masks OK) and input_image (the image refine will
+    run on — /view URL or data URL OK). Returns prompt_id/client_id; the
+    outputs are the mask images (SB_maskdbg/<n>_identity|face).
+    """
+    body = await request.json()
+    params = StageParams(**body.get("params", {}))
+    comfyui_url = comfyui_from_header(request)
+    shared_client_id = client_id_from_header(request)
+
+    if not getattr(params, "detail_regions", None):
+        return JSONResponse({"error": "params.detail_regions required"}, status_code=400)
+    if not getattr(params, "input_image", None):
+        return JSONResponse({"error": "params.input_image required"}, status_code=400)
+
+    from app.routes.sam import _upload_image_flexible
+    async with httpx.AsyncClient() as client:
+        try:
+            img = params.input_image
+            if img.startswith("data:") or img.startswith("/view") or img.startswith("http"):
+                params.input_image = await _upload_image_flexible(
+                    client, comfyui_url, img, prefix="SB_maskdbg_src")
+            for region in params.detail_regions:
+                mask = region.get("mask") if isinstance(region, dict) else None
+                if mask and (mask.startswith("data:") or mask.startswith("/view")
+                             or mask.startswith("http")):
+                    region["mask"] = await _upload_image_flexible(
+                        client, comfyui_url, mask, prefix="SB_maskdbg_m")
+        except Exception as e:
+            return JSONResponse({"error": f"Failed to upload mask-debug inputs: {e}"},
+                                status_code=500)
+
+        graph = build_mask_debug(params)
+        try:
+            qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id)
+        except httpx.HTTPError as e:
+            return JSONResponse({"error": f"ComfyUI error queuing mask debug: {e}"}, status_code=502)
+
+    return {
+        "prompt_id": qr["prompt_id"],
+        "client_id": qr["client_id"],
+        "count": len(params.detail_regions),
+    }
+
+
+@router.post("/api/refine/step3")
+async def api_refine_step3(request: Request):
+    """
+    Queue step 3 after step 2 has completed.
+    Body: { "step2_prompt_id": str, "params": StageParams }
+    The output image from step 2's SaveImage is uploaded to input/ then loaded.
+    """
+    body = await request.json()
+    step2_prompt_id = body.get("step2_prompt_id")
+    params_dict = body.get("params", {})
+    comfyui_url = comfyui_from_header(request)
+    shared_client_id = client_id_from_header(request)
+    preview_method = preview_method_from_header(request)
+
+    if not step2_prompt_id:
+        return JSONResponse({"error": "step2_prompt_id required"}, status_code=400)
+
+    params = StageParams(**params_dict)
+
+    async with httpx.AsyncClient() as client:
+        # Find the output image from step 2 (node 109 = SaveImage)
+        outputs = await _extract_output_files(client, comfyui_url, step2_prompt_id, ["109"])
+        img_info = outputs.get("109")
+
+        if not img_info:
+            return JSONResponse({"error": "Could not find image output from step 2. "
+                                "Check that SaveImage node 109 exists in the secondpass workflow."},
+                                status_code=404)
+
+        img_filename = img_info.get("filename", "")
+        img_subfolder = img_info.get("subfolder", "")
+        img_type = img_info.get("type", "output")
+
+        # Upload step 2 output to input/ so LoadImage can find it
+        try:
+            uploaded_name = await _copy_output_to_input(
+                client, comfyui_url, img_filename, img_subfolder, img_type
+            )
+        except Exception as e:
+            return JSONResponse({"error": f"Failed to copy image to input: {e}"}, status_code=500)
+
+        # Set the image filename for step 3's LoadImage node
+        params.input_image = uploaded_name
+
+        # Queue step 3
+        try:
+            graph = load_workflow("image_third")
+        except Exception as e:
+            return JSONResponse({"error": f"Failed to load step 3 workflow: {e}"}, status_code=500)
+
+        _resolve_seed(params)
+        apply_param_map(graph, "image_third", params)
+
+        # Regional shots: swap the iterative upscaler for UltimateSDUpscale
+        # (2×, Linear — reference Phase3_Upscaler) FIRST so the regional
+        # builders then wire the masked conds + AC patch into the upscale
+        # resample. Non-regional shots keep the bundled iterative path.
+        try:
+            build_regional_upscale(graph, params)
+            await _prepare_regional(graph, params, client, comfyui_url)
+        except Exception as e:
+            return JSONResponse({"error": f"Failed to prepare regional step 3: {e}"},
+                                status_code=500)
+
+        try:
+            qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id, preview_method=preview_method)
+        except httpx.HTTPError as e:
+            return JSONResponse({"error": f"ComfyUI error queuing step 3: {e}"}, status_code=502)
+
+    return {
+        "step": 3,
+        "prompt_id": qr["prompt_id"],
+        "client_id": qr["client_id"],
+    }

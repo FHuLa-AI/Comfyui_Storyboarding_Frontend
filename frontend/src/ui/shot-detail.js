@@ -736,4 +736,71 @@ SB._showShotDetail = function (shotIdx) {
         }
         function updateFromSliders() {
             var az   = getActive(azRow);
-          
+            var el   = getActive(elRow);
+            var dist = getActive(distRow);
+            updatePromptPreview("<sks> " + [az, el, dist].filter(Boolean).join(" "));
+        }
+
+        [azRow, elRow, distRow].forEach(function (row) {
+            if (!row) return;
+            row.addEventListener("click", function (e) {
+                var btn = e.target.closest(".cam-btn");
+                if (!btn) return;
+                row.querySelectorAll(".cam-btn").forEach(function (b) { b.classList.remove("active"); });
+                btn.classList.add("active");
+                updateFromSliders();
+            });
+        });
+
+        // ---- LoRA strength slider ----
+        if (slider && sliderVal) {
+            slider.addEventListener("input", function () {
+                sliderVal.textContent = parseFloat(slider.value).toFixed(2);
+            });
+        }
+
+        // ---- Reset button ----
+        var resetBtn = overlay.querySelector('[data-action="reset-camera"]');
+        if (resetBtn) {
+            resetBtn.addEventListener("click", function () {
+                if (_camera3dInited) SB.CameraControl3D.reset();
+                // Reset slider buttons
+                if (azRow) { azRow.querySelectorAll(".cam-btn").forEach(function (b, i) { b.classList.toggle("active", i === 0); }); }
+                if (elRow) { elRow.querySelectorAll(".cam-btn").forEach(function (b, i) { b.classList.toggle("active", i === 1); }); }
+                if (distRow) { distRow.querySelectorAll(".cam-btn").forEach(function (b, i) { b.classList.toggle("active", i === 1); }); }
+                updatePromptPreview("<sks> front view eye-level shot medium shot");
+                if (statusEl) statusEl.textContent = "No camera movement";
+            });
+        }
+
+        // ---- Generate button ----
+        var genBtn = overlay.querySelector('[data-action="run-camera"]');
+        if (genBtn && !genBtn.disabled) {
+            genBtn.addEventListener("click", function () {
+                var strength = slider ? parseFloat(slider.value) : 0.9;
+                SB._runCameraAngle(shotIdx, _currentPrompt, strength, overlay);
+            });
+        }
+
+        // Clean up 3D scene when overlay is removed
+        var observer = new MutationObserver(function () {
+            if (!overlay.isConnected) {
+                if (_camera3dInited) SB.CameraControl3D.destroy();
+                observer.disconnect();
+            }
+        });
+        observer.observe(document.body, { childList: true });
+    })();
+
+    // Keyboard: Escape to close
+    function onKey(e) {
+        if (e.key === "Escape") {
+            overlay.remove();
+            document.querySelectorAll(".card-pol--active").forEach(function (el) { el.classList.remove("card-pol--active"); });
+            document.removeEventListener("keydown", onKey);
+        }
+    }
+    document.addEventListener("keydown", onKey);
+};
+
+

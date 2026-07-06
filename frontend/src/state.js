@@ -1156,4 +1156,33 @@ SB._syncFlatFromDefaultProfile = function (entity) {
     entity.imageLoras = (Array.isArray(def.imageLoras) ? def.imageLoras : []).map(SB._normalizeImageLora);
 };
 
-/** List the distinct base-model archs an entity has render profiles for
+/** List the distinct base-model archs an entity has render profiles for. */
+SB.entityProfileArchs = function (entity) {
+    var out = [], seen = {};
+    var profiles = (entity && Array.isArray(entity.profiles)) ? entity.profiles : [];
+    profiles.forEach(function (p) {
+        if (p && p.arch && !seen[p.arch]) { seen[p.arch] = true; out.push(p.arch); }
+    });
+    return out;
+};
+
+/** True if the entity has a render profile for `arch`. */
+SB.entityReadyForArch = function (entity, arch) {
+    return SB.entityProfileArchs(entity).indexOf(arch) >= 0;
+};
+
+/**
+ * The entity's primary base-model arch: its default profile's arch, else the
+ * first profile's arch, else the global default. Used to drive quick-gen arch
+ * from the target entity.
+ */
+SB.entityPrimaryArch = function (entity) {
+    var profiles = (entity && Array.isArray(entity.profiles)) ? entity.profiles : [];
+    for (var i = 0; i < profiles.length; i++) {
+        if (profiles[i] && profiles[i].default && profiles[i].arch) return profiles[i].arch;
+    }
+    for (var j = 0; j < profiles.length; j++) {
+        if (profiles[j] && profiles[j].arch) return profiles[j].arch;
+    }
+    return SB.DEFAULT_ARCH;
+};
