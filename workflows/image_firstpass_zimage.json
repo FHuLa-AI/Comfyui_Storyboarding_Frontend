@@ -23,7 +23,7 @@
         0
       ],
       "conditioning": [
-        "29",
+        "242",
         0
       ]
     },
@@ -59,10 +59,7 @@
   },
   "29": {
     "inputs": {
-      "text": [
-        "93",
-        1
-      ],
+      "text": "",
       "clip": [
         "37",
         1
@@ -70,7 +67,7 @@
     },
     "class_type": "CLIPTextEncode",
     "_meta": {
-      "title": "Positive Prompt"
+      "title": "Positive Prompt (resolved_prompt)"
     }
   },
   "35": {
@@ -99,8 +96,8 @@
         0
       ],
       "lora_stack": [
-        "93",
-        3
+        "90",
+        0
       ]
     },
     "class_type": "CR Apply LoRA Stack",
@@ -108,16 +105,15 @@
       "title": "CR Apply LoRA Stack"
     }
   },
-  "73": {
+  "90": {
     "inputs": {
-      "anything": [
-        "82",
-        0
-      ]
+      "switch_1": "Off", "lora_name_1": "None", "model_weight_1": 1.0, "clip_weight_1": 1.0,
+      "switch_2": "Off", "lora_name_2": "None", "model_weight_2": 1.0, "clip_weight_2": 1.0,
+      "switch_3": "Off", "lora_name_3": "None", "model_weight_3": 1.0, "clip_weight_3": 1.0
     },
-    "class_type": "easy cleanGpuUsed",
+    "class_type": "CR LoRA Stack",
     "_meta": {
-      "title": "Clean VRAM Used"
+      "title": "LoRA Stack (filled from lora_stack param)"
     }
   },
   "82": {
@@ -159,30 +155,6 @@
       "title": "Load VAE"
     }
   },
-  "93": {
-    "inputs": {
-      "path": "",
-      "mapping": [
-        "108",
-        0
-      ],
-      "image_lora_mapping": "",
-      "lora_mapping": "",
-      "seed": [
-        "73",
-        0
-      ],
-      "tag_delim": "/",
-      "text_delim": ",",
-      "video_delim": ",",
-      "weighting_mode": "uniform",
-      "weight_scale": 1
-    },
-    "class_type": "BranchingWildcardNode",
-    "_meta": {
-      "title": "Branching Wildcard"
-    }
-  },
   "96": {
     "inputs": {
       "noise": [
@@ -219,15 +191,6 @@
     "class_type": "SeargeIntegerPair",
     "_meta": {
       "title": "WIDTH/HEIGHT"
-    }
-  },
-  "108": {
-    "inputs": {
-      "text": ""
-    },
-    "class_type": "Text Multiline",
-    "_meta": {
-      "title": "Text Multiline"
     }
   },
   "110": {
@@ -268,17 +231,178 @@
       "title": "Save Latent (for refinement)"
     }
   },
-  "201": {
+  "26": {
     "inputs": {
-      "text_0": "1girl, 2b_(nier_automata) /(nier_automata/) ,  blindfold, breast implants,fake tits. Breezy seaside light, warm tones, cinematic close-up.",
-      "text": [
-        "93",
-        1
+      "conditioning": [
+        "29",
+        0
       ]
     },
-    "class_type": "ShowText|pysssss",
+    "class_type": "ConditioningZeroOut",
     "_meta": {
-      "title": "Show Text 🐍"
+      "title": "Zeroed negative (BasicGuider has none) — for ControlNet apply"
+    }
+  },
+  "210": {
+    "inputs": {
+      "control_net_name": "Z-Image-ControlNet-Union.safetensors"
+    },
+    "class_type": "ControlNetLoader",
+    "_meta": {
+      "title": "VERIFY filename — Z-Image union ControlNet 2.1; branch auto-removed when unused"
+    }
+  },
+  "220": {
+    "inputs": {
+      "image": "example.png",
+      "upload": "image"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Depth map (control) — bound via depth_image"
+    }
+  },
+  "221": {
+    "inputs": {
+      "type": "depth",
+      "control_net": [
+        "210",
+        0
+      ]
+    },
+    "class_type": "SetUnionControlNetType",
+    "_meta": {
+      "title": "Union type: depth (VERIFY node exists for Z-Image build)"
+    }
+  },
+  "222": {
+    "inputs": {
+      "strength": 0.8,
+      "start_percent": 0.0,
+      "end_percent": 0.8,
+      "positive": [
+        "29",
+        0
+      ],
+      "negative": [
+        "26",
+        0
+      ],
+      "control_net": [
+        "221",
+        0
+      ],
+      "image": [
+        "220",
+        0
+      ]
+    },
+    "class_type": "ControlNetApplyAdvanced",
+    "_meta": {
+      "title": "Apply depth control",
+      "sb_control": "depth"
+    }
+  },
+  "230": {
+    "inputs": {
+      "image": "example.png",
+      "upload": "image"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Pose map (control) — bound via pose_image"
+    }
+  },
+  "231": {
+    "inputs": {
+      "type": "openpose",
+      "control_net": [
+        "210",
+        0
+      ]
+    },
+    "class_type": "SetUnionControlNetType",
+    "_meta": {
+      "title": "Union type: openpose"
+    }
+  },
+  "232": {
+    "inputs": {
+      "strength": 0.9,
+      "start_percent": 0.0,
+      "end_percent": 0.65,
+      "positive": [
+        "222",
+        0
+      ],
+      "negative": [
+        "222",
+        1
+      ],
+      "control_net": [
+        "231",
+        0
+      ],
+      "image": [
+        "230",
+        0
+      ]
+    },
+    "class_type": "ControlNetApplyAdvanced",
+    "_meta": {
+      "title": "Apply pose control",
+      "sb_control": "pose"
+    }
+  },
+  "240": {
+    "inputs": {
+      "image": "example.png",
+      "upload": "image"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Canny map (control) — bound via canny_image"
+    }
+  },
+  "241": {
+    "inputs": {
+      "type": "canny/lineart/anime_lineart/mlsd",
+      "control_net": [
+        "210",
+        0
+      ]
+    },
+    "class_type": "SetUnionControlNetType",
+    "_meta": {
+      "title": "Union type: canny"
+    }
+  },
+  "242": {
+    "inputs": {
+      "strength": 0.7,
+      "start_percent": 0.0,
+      "end_percent": 0.8,
+      "positive": [
+        "232",
+        0
+      ],
+      "negative": [
+        "232",
+        1
+      ],
+      "control_net": [
+        "241",
+        0
+      ],
+      "image": [
+        "240",
+        0
+      ]
+    },
+    "class_type": "ControlNetApplyAdvanced",
+    "_meta": {
+      "title": "Apply canny control",
+      "sb_control": "canny"
     }
   }
 }

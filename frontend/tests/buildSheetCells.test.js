@@ -9,6 +9,15 @@
  * We load the real source files for the def lists + _sheetSpec + _buildSheetCells
  * and stub the two runtime helpers the pure path touches (_activeSheet,
  * _activeAPoseUrl) so the test stays a focused unit test of the cell model.
+ *
+ * Current contract (merged sheet):
+ *  - refsheet defs = a dedicated "apose" cell (isApose, its own generation
+ *    path, never camera-redoable) + SB._refSheetViews + SB._charViewDefs
+ *    (the multiview angles appear in Ref Sheet and Multiview alike).
+ *  - A view cell shows any stored url for its def key REGARDLESS of which
+ *    view generated it (no per-kind filtering).
+ *  - charviews = SB._charViewDefs + a read-only "_source" reference cell
+ *    spliced into the bottom-left slot (index 2).
  */
 "use strict";
 const fs = require("fs");
@@ -52,42 +61,59 @@ console.log("refsheet (active sheet with views):");
             refsheet: {
                 source: "apose.png",
                 views: {
-                    left:  { url: "L.png", kind: "refsheet" },
-                    right: { url: "R.png" },                    // legacy: no kind → counts as refsheet
-                    back:  { url: "B.png", kind: "charviews" }, // wrong kind → must be ignored
+                    left:       { url: "L.png", kind: "refsheet" },
+                    right:      { url: "R.png" },                    // legacy: no kind → still shown
+                    back:       { url: "B.png", kind: "charviews" }, // merged sheet: shown regardless of kind
+                    full_body:  { url: "FB.png", kind: "charviews", urlNoBg: "FB-nobg.png" },
                 },
             },
         },
     };
     const cells = SB._buildSheetCells(entity, "refsheet");
 
-    assert(cells.length === SB._refSheetViews.length, "one cell per ref view def (" + cells.length + ")");
+    const expected = 1 + SB._refSheetViews.length + SB._charViewDefs.length;
+    assert(cells.length === expected, "apose cell + ref views + multiview angles (" + cells.length + "/" + expected + ")");
+
+    const ap = cell(cells, "apose");
+    assert(!!ap && ap.isApose === true, "dedicated apose cell flagged isApose");
+    assert(cells[0] === ap, "apose cell sits first (def position)");
+    assert(ap.url === "apose.png", "apose cell url = active A-Pose");
+    assert(ap.generatable === true, "apose cell is generatable (its own path)");
+    assert(cells.every((c) => !c.isFront && !c.isSource), "refsheet has no isFront/isSource cells");
+
     const front = cell(cells, "front");
-    assert(!!front && front.isFront === true, "front cell flagged isFront");
-    assert(front.url === "apose.png", "front cell url = active sheet source");
-    assert(front.generatable === false, "front cell is not generatable (source/base)");
-    assert(cell(cells, "left").url === "L.png", "left cell picks up stored refsheet view");
+    assert(!!front && front.generatable === true, "front is a regular generatable view cell");
+    assert(front.url === null, "front is empty until generated (no source fallback)");
+    assert(cell(cells, "left").url === "L.png", "left cell picks up stored view");
     assert(cell(cells, "left").generatable === true, "left cell is generatable");
-    assert(cell(cells, "right").url === "R.png", "legacy view without kind counts as refsheet");
-    assert(cell(cells, "back").url === null, "view stored under wrong kind is ignored (back empty)");
+    assert(cell(cells, "right").url === "R.png", "legacy view without kind is shown");
+    assert(cell(cells, "back").url === "B.png", "merged sheet: view stored under other kind is shown");
     assert(cell(cells, "above").url === null, "ungenerated cell has null url");
-    assert(cells.every((c) => !c.isSource), "refsheet has no source cell");
+    assert(!!cell(cells, "face_front") && cell(cells, "face_front").generatable === true,
+        "multiview angle (face_front) present + generatable in refsheet");
+    assert(cell(cells, "full_body").url === "FB.png", "multiview angle picks up stored view");
+    assert(cell(cells, "full_body").urlNoBg === "FB-nobg.png", "cell carries urlNoBg variant");
 }
 
 // ===========================================================================
 console.log("refsheet with no sheet + no A-Pose:");
 {
     const cells = SB._buildSheetCells({ id: "c2", _sheets: { refsheet: null } }, "refsheet");
-    const front = cell(cells, "front");
-    assert(front.url === null && front.isFront === true, "front cell empty but still isFront when no sheet/A-Pose");
+    const ap = cell(cells, "apose");
+    assert(ap.url === null && ap.isApose === true, "apose cell empty but still isApose when no A-Pose");
+    assert(cell(cells, "front").url === null, "view cells empty with no sheet");
 }
 
 // ===========================================================================
-console.log("refsheet source falls back to A-Pose when sheet has no source:");
+console.log("refsheet spec.source (shared multiview source, A-Pose fallback):");
 {
-    const entity = { id: "c2b", _apose: "apose.png", _sheets: { refsheet: { source: null, views: {} } } };
-    const front = cell(SB._buildSheetCells(entity, "refsheet"), "front");
-    assert(front.url === "apose.png", "front falls back to active A-Pose when sheet.source is null");
+    const spec = SB._sheetSpec("refsheet");
+    const withCv = { id: "c2b", _apose: "apose.png", _sheets: { charviews: { source: "cv-src.png", views: {} } } };
+    assert(spec.source(withCv) === "cv-src.png", "source prefers the selected multiview sheet's source");
+    const noCv = { id: "c2c", _apose: "apose.png", _sheets: {} };
+    assert(spec.source(noCv) === "apose.png", "source falls back to the active A-Pose");
+    assert(spec.redoable("apose") === false, "apose is not camera-redoable (own generation path)");
+    assert(spec.redoable("left") === true, "ref views are redoable");
 }
 
 // ===========================================================================
@@ -99,33 +125,4 @@ console.log("charviews (active sheet):");
             charviews: {
                 source: "src.png",
                 views: {
-                    face_front: { url: "FF.png", kind: "charviews" },
-                    face_side:  { url: "FS.png", kind: "refsheet" }, // wrong kind → ignored
-                },
-            },
-        },
-    };
-    const cells = SB._buildSheetCells(entity, "charviews");
-
-    assert(cells.length === SB._charViewDefs.length + 1, "one cell per view def plus a source cell (" + cells.length + ")");
-    const src = cell(cells, "_source");
-    assert(!!src && src.isSource === true, "source cell flagged isSource");
-    assert(src.url === "src.png", "source cell url = active sheet source");
-    assert(src.generatable === false, "source cell is not generatable");
-    assert(cells[2].key === "_source", "source/reference cell sits in the bottom-left slot (index 2)");
-    assert(cells[3].key === "full_body", "full body follows the reference (bottom-right)");
-    assert(cell(cells, "face_front").url === "FF.png", "face_front picks up stored charviews view");
-    assert(cell(cells, "face_front").generatable === true, "face_front is generatable");
-    assert(cell(cells, "face_side").url === null, "charviews ignores a view stored under the wrong kind");
-}
-
-// ===========================================================================
-console.log("charviews without source:");
-{
-    const cells = SB._buildSheetCells({ id: "c4", _sheets: { charviews: { source: null, views: {} } } }, "charviews");
-    assert(cell(cells, "_source").url === null, "source cell url null when no reference chosen");
-}
-
-console.log("");
-if (failures) { console.error(failures + " assertion(s) failed"); process.exit(1); }
-console.log("All assertions passed.");
+                    face_front: { url: "FF.png", 

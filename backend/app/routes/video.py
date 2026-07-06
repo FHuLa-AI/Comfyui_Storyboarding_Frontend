@@ -416,17 +416,22 @@ async def api_wan_svi_chain(request: Request):
         "prev_video": str?,              // Prev segment combined video (/view URL or filename); required for segment_index >= 1
         "uploaded_filenames": [str, ...]?,  // Re-use filenames from prior segment call
         "segment_lengths": [int, ...]?,
-        "megapixels": float?,
+        // Setting overrides — accepted keys are exactly WAN_SVI_DEFAULTS
+        // (wan_svi_builder.py); anything else is dropped:
         "length": int?,
-        "high_steps": int?,
-        "low_steps": int?,
-        "cfg": float?,
+        "width": int?,
+        "height": int?,
+        "steps_total": int?,
+        "split_step": int?,
+        "cfg_scale_start": float?,
+        "cfg_scale_end": float?,
         "motion_latent_count": int?,
-        "slots_to_cut": int?,
         "frame_rate": int?,
         "crf": int?,
         "high_noise_unet": str?,
-        "low_noise_unet": str?
+        "low_noise_unet": str?,
+        "vae_name": str?,
+        "t5_name": str?
     }
 
     Returns: {
@@ -816,12 +821,4 @@ async def api_showcase_pass2(request: Request):
         try:
             qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id, preview_method=preview_method, animated_preview=True)
         except httpx.HTTPError as e:
-            return JSONResponse({"error": f"ComfyUI error: {e}"}, status_code=502)
-
-    return {
-        "stage": "showcase_second",
-        "prompt_id": qr["prompt_id"],
-        "client_id": qr["client_id"],
-        "seed": seed,
-        "output_node": "883",
-    }
+            return JSONResponse({"error": f"ComfyUI

@@ -598,7 +598,7 @@ SB._runInpaintEdit = async function (shotIdx, overlay, maskCanvas) {
             SB.jobs.start({
                 type: "edit_inpaint", shotIdx: shotIdx, comfyUrl: comfy,
                 clientId: data.client_id, promptId: inpaintPromptId,
-                meta: { editPrompt: prompt },
+                meta: { editPrompt: prompt, shotId: shot && shot.id },
                 onProgress: function (job, info) {
                     try { if (statusEl && statusEl.isConnected) statusEl.textContent = "Step " + info.step + "/" + info.totalSteps; } catch (e) {}
                     try {
@@ -626,10 +626,10 @@ SB._runInpaintEdit = async function (shotIdx, overlay, maskCanvas) {
                     try { if (_ipPreviewOvl && _ipPreviewOvl.isConnected) _ipPreviewOvl.style.display = "none"; } catch (e) {}
                     var editUrl = result.editUrl;
                     if (editUrl && overlay && overlay.isConnected) {
-                        SB._showEditResult(panel, editUrl, shotIdx, overlay, "inpaint", prompt);
+                        SB._showEditResult(panel, editUrl, SB._effShotIdx(shot, shotIdx), overlay, "inpaint", prompt);
                         if (statusEl && statusEl.isConnected) statusEl.textContent = "Done!";
                     } else if (editUrl) {
-                        SB._autoSaveEditResult(editUrl, shotIdx, "inpaint", prompt);
+                        SB._autoSaveEditResult(editUrl, SB._effShotIdx(shot, shotIdx), "inpaint", prompt);
                     }
                     try { if (runBtn && runBtn.isConnected) runBtn.disabled = false; } catch (e) {}
                     resolve();
@@ -701,7 +701,7 @@ SB._runInstructEdit = async function (shotIdx, overlay) {
             SB.jobs.start({
                 type: "edit_instruct", shotIdx: shotIdx, comfyUrl: comfy,
                 clientId: data.client_id, promptId: instructPromptId,
-                meta: { editPrompt: instruction },
+                meta: { editPrompt: instruction, shotId: shot && shot.id },
                 onProgress: function (job, info) {
                     try { if (statusEl && statusEl.isConnected) statusEl.textContent = "Step " + info.step + "/" + info.totalSteps; } catch (e) {}
                     try {
@@ -729,10 +729,10 @@ SB._runInstructEdit = async function (shotIdx, overlay) {
                     try { if (_insPreviewOvl && _insPreviewOvl.isConnected) _insPreviewOvl.style.display = "none"; } catch (e) {}
                     var editUrl = result.editUrl;
                     if (editUrl && overlay && overlay.isConnected) {
-                        SB._showEditResult(panel, editUrl, shotIdx, overlay, "instruct", instruction);
+                        SB._showEditResult(panel, editUrl, SB._effShotIdx(shot, shotIdx), overlay, "instruct", instruction);
                         if (statusEl && statusEl.isConnected) statusEl.textContent = "Done!";
                     } else if (editUrl) {
-                        SB._autoSaveEditResult(editUrl, shotIdx, "instruct", instruction);
+                        SB._autoSaveEditResult(editUrl, SB._effShotIdx(shot, shotIdx), "instruct", instruction);
                     }
                     try { if (runBtn && runBtn.isConnected) runBtn.disabled = false; } catch (e) {}
                     resolve();
@@ -917,7 +917,7 @@ SB._runColorPaintEdit = async function (shotIdx, overlay) {
             SB.jobs.start({
                 type: "edit_color_paint", shotIdx: shotIdx, comfyUrl: comfy,
                 clientId: data.client_id, promptId: cpPromptId,
-                meta: { editPrompt: instruction },
+                meta: { editPrompt: instruction, shotId: shot && shot.id },
                 onProgress: function (job, info) {
                     try { if (statusEl && statusEl.isConnected) statusEl.textContent = "Step " + info.step + "/" + info.totalSteps; } catch (e) {}
                     try {
@@ -945,10 +945,10 @@ SB._runColorPaintEdit = async function (shotIdx, overlay) {
                     try { if (_cpPrevOvl && _cpPrevOvl.isConnected) _cpPrevOvl.style.display = "none"; } catch (e) {}
                     var editUrl = result.editUrl;
                     if (editUrl && overlay && overlay.isConnected) {
-                        SB._showEditResult(panel, editUrl, shotIdx, overlay, "colorpaint", instruction);
+                        SB._showEditResult(panel, editUrl, SB._effShotIdx(shot, shotIdx), overlay, "colorpaint", instruction);
                         if (statusEl && statusEl.isConnected) statusEl.textContent = "Done!";
                     } else if (editUrl) {
-                        SB._autoSaveEditResult(editUrl, shotIdx, "colorpaint", instruction);
+                        SB._autoSaveEditResult(editUrl, SB._effShotIdx(shot, shotIdx), "colorpaint", instruction);
                     }
                     try { if (runBtn && runBtn.isConnected) runBtn.disabled = false; } catch (e) {}
                     resolve();
@@ -1071,7 +1071,7 @@ SB._runOutpaintEdit = async function (shotIdx, overlay) {
             SB.jobs.start({
                 type: "edit_outpaint", shotIdx: shotIdx, comfyUrl: comfy,
                 clientId: data.client_id, promptId: opPromptId,
-                meta: { editPrompt: instruction },
+                meta: { editPrompt: instruction, shotId: shot && shot.id },
                 onProgress: function (job, info) {
                     try { if (statusEl && statusEl.isConnected) statusEl.textContent = "Step " + info.step + "/" + info.totalSteps; } catch (e) {}
                     try {
@@ -1099,11 +1099,11 @@ SB._runOutpaintEdit = async function (shotIdx, overlay) {
                     try { if (_opPrevOvl && _opPrevOvl.isConnected) _opPrevOvl.style.display = "none"; } catch (e) {}
                     var editUrl = result.editUrl;
                     if (editUrl && overlay && overlay.isConnected) {
-                        SB._showEditResult(panel, editUrl, shotIdx, overlay, "outpaint", instruction, { inputImageUrl: compositedDataUrl, inputLabel: "Outpaint Input" });
+                        SB._showEditResult(panel, editUrl, SB._effShotIdx(shot, shotIdx), overlay, "outpaint", instruction, { inputImageUrl: compositedDataUrl, inputLabel: "Outpaint Input" });
                         if (statusEl && statusEl.isConnected) statusEl.textContent = "Done!";
                     } else if (editUrl) {
                         // Overlay disconnected — auto-save so the result isn't lost
-                        SB._autoSaveEditResult(editUrl, shotIdx, "outpaint", instruction);
+                        SB._autoSaveEditResult(editUrl, SB._effShotIdx(shot, shotIdx), "outpaint", instruction);
                     }
                     try { if (runBtn && runBtn.isConnected) runBtn.disabled = false; } catch (e) {}
                     resolve();
@@ -1163,7 +1163,7 @@ SB._runSamSegment = async function (shotIdx, overlay) {
             SB.jobs.start({
                 type: "sam_segment", shotIdx: shotIdx, comfyUrl: comfy,
                 clientId: data.client_id, promptId: samPromptId,
-                meta: {},
+                meta: { shotId: shot && shot.id },
                 onProgress: function (job, info) {
                     if (SB._activeEntityGen) SB._activeEntityGen.percent = info.percent || 0;
                     SB._updateMiniPreviewProgress(info.percent || 0);
@@ -1264,7 +1264,7 @@ SB._runRemoveBg = async function (shotIdx, overlay) {
             SB.jobs.start({
                 type: "bg_remove", shotIdx: shotIdx, comfyUrl: comfy,
                 clientId: data.client_id, promptId: bgPromptId,
-                meta: {},
+                meta: { shotId: shot && shot.id },
                 onProgress: function (job, info) {
                     if (SB._activeEntityGen) SB._activeEntityGen.percent = info.percent || 0;
                     SB._updateMiniPreviewProgress(info.percent || 0);
@@ -1288,10 +1288,10 @@ SB._runRemoveBg = async function (shotIdx, overlay) {
                     try { if (_bgPrevOvl && _bgPrevOvl.isConnected) _bgPrevOvl.style.display = "none"; } catch (e) {}
                     var editUrl = result.editUrl;
                     if (editUrl && overlay && overlay.isConnected) {
-                        SB._showEditResult(panel, editUrl, shotIdx, overlay, "rmbg", "background removal");
+                        SB._showEditResult(panel, editUrl, SB._effShotIdx(shot, shotIdx), overlay, "rmbg", "background removal");
                         if (statusEl && statusEl.isConnected) statusEl.textContent = "Done!";
                     } else if (editUrl) {
-                        SB._autoSaveEditResult(editUrl, shotIdx, "rmbg", "background removal");
+                        SB._autoSaveEditResult(editUrl, SB._effShotIdx(shot, shotIdx), "rmbg", "background removal");
                     }
                     try { if (runBtn && runBtn.isConnected) runBtn.disabled = false; } catch (e) {}
                     resolve();
@@ -1508,7 +1508,7 @@ SB._runCameraAngle = async function (shotIdx, cameraPrompt, loraStrength, overla
             SB.jobs.start({
                 type: "edit_camera", shotIdx: shotIdx, comfyUrl: comfy,
                 clientId: data.client_id, promptId: camPromptId,
-                meta: { cameraPrompt: cameraPrompt, loraStrength: loraStrength },
+                meta: { cameraPrompt: cameraPrompt, loraStrength: loraStrength, shotId: shot && shot.id },
                 onProgress: function (job, info) {
                     if (SB._activeEntityGen) SB._activeEntityGen.percent = info.percent || 0;
                     SB._updateMiniPreviewProgress(info.percent || 0);
@@ -1548,7 +1548,7 @@ SB._runCameraAngle = async function (shotIdx, cameraPrompt, loraStrength, overla
                         camTab.appendChild(resultDiv);
 
                         function saveCamEditToAssets() {
-                            var s = SB.state.storyboardShots[shotIdx];
+                            var s = SB.shotById(shot && shot.id, shotIdx);
                             if (!s) return;
                             var stepImg = SB._currentStepImage(s);
                             if (stepImg) {
@@ -1557,7 +1557,7 @@ SB._runCameraAngle = async function (shotIdx, cameraPrompt, loraStrength, overla
                         }
 
                         resultDiv.querySelector("#cameraApplyResult").addEventListener("click", function () {
-                            var currentShot = SB.state.storyboardShots[shotIdx];
+                            var currentShot = SB.shotById(shot && shot.id, shotIdx);
                             if (currentShot) {
                                 var step = currentShot._viewStep || 1;
                                 var stepEntry = SB._mediaStep(currentShot, step);
@@ -1572,12 +1572,12 @@ SB._runCameraAngle = async function (shotIdx, cameraPrompt, loraStrength, overla
                             }
                         });
                         resultDiv.querySelector("#cameraAddNewShot").addEventListener("click", function () {
-                            var currentShot = SB.state.storyboardShots[shotIdx];
+                            var currentShot = SB.shotById(shot && shot.id, shotIdx);
                             if (currentShot) {
                                 var newShot = JSON.parse(JSON.stringify(currentShot));
                                 newShot.media = { "1": { imageUrl: editUrl, videoUrl: null, edits: [] } };
                                 newShot._viewStep = 1;
-                                SB.state.storyboardShots.splice(shotIdx + 1, 0, newShot);
+                                SB.state.storyboardShots.splice(SB._effShotIdx(currentShot, shotIdx) + 1, 0, newShot);
                                 SB.saveStoryboardShots(SB.state.storyboardShots);
                                 saveCamEditToAssets();
                                 resultDiv.remove();
@@ -1594,7 +1594,7 @@ SB._runCameraAngle = async function (shotIdx, cameraPrompt, loraStrength, overla
 
                         if (statusEl && statusEl.isConnected) statusEl.textContent = "Done!";
                     } else {
-                        if (editUrl) SB._autoSaveEditResult(editUrl, shotIdx, "camera", cameraPrompt);
+                        if (editUrl) SB._autoSaveEditResult(editUrl, SB._effShotIdx(shot, shotIdx), "camera", cameraPrompt);
                         if (statusEl && statusEl.isConnected) statusEl.textContent = editUrl ? "Done (view closed)" : "No output found";
                     }
                     try { if (runBtn && runBtn.isConnected) runBtn.disabled = false; } catch (e) {}
@@ -1608,16 +1608,4 @@ SB._runCameraAngle = async function (shotIdx, cameraPrompt, loraStrength, overla
                 },
             });
         });
-    } catch (err) {
-        console.error("Camera angle edit error:", err);
-        if (statusEl) statusEl.textContent = "Error: " + err.message;
-        if (runBtn) runBtn.disabled = false;
-    }
-};
-
-// A-Pose Reference Generator (characters only)
-// ===========================================================================
-
-// A-Pose Reference Generator (characters only)
-// ===========================================================================
-
+    } catch 

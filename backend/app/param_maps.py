@@ -2,10 +2,10 @@
 Node-level parameter mapping: tells us which workflow node/field each
 logical parameter controls.
 
-Simplified workflow (single BranchingWildcard):
-  Node 108 (Text Multiline) → combined mapping for ALL entity types
-  Node 93  (BranchingWildcard) → resolves path, produces text + LoRA stack
-  Node 37  (CR Apply LoRA Stack) → applies resolved LoRAs to model
+Direct-path image workflows (BranchingWildcard retired 2026-07-04):
+  Node 29 (positive text encode) ← `resolved_prompt` (client-resolved)
+  Node 90 (CR LoRA Stack, literal) ← `lora_stack` (fill_lora_stack_node)
+  Node 37 (CR Apply LoRA Stack) → applies the stack to model+clip
 
 Inter-step references:
   Step 1: Node 200 (SaveLatent) – saves latent with dynamic prefix
@@ -27,15 +27,10 @@ _BASE_PARAMS: Dict[str, List[Tuple[str, str, str]]] = {
     "width": [("99", "inputs", "value1")],
     "height": [("99", "inputs", "value2")],
 
-    # Single combined mapping text → the Text Multiline that feeds node 93
-    "mapping_styles": [("108", "inputs", "text")],
-
-    # LoRA mappings on node 93 (the single BW node)
-    "image_lora_mapping": [("93", "inputs", "image_lora_mapping")],
-    "lora_mapping": [("93", "inputs", "lora_mapping")],
-
-    # Path on node 93 — frontend sends the fully resolved path
-    "path": [("93", "inputs", "path")],
+    # Direct path: client-resolved prompt → positive text encode (29);
+    # literal LoRA stack → CR LoRA Stack (90, fill_lora_stack_node).
+    "resolved_prompt": [("29", "inputs", "text")],
+    "lora_stack": [("90", "inputs", "lora_stack")],
 
     "checkpoint": [("83", "inputs", "ckpt_name")],
 
@@ -54,6 +49,22 @@ _BASE_PARAMS: Dict[str, List[Tuple[str, str, str]]] = {
 IMAGE_FIRST_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
     **_BASE_PARAMS,
     "save_latent_prefix": [("200", "inputs", "filename_prefix")],
+    # Optional union-ControlNet branch (nodes 210–242, SDXL). Each map feeds
+    # its LoadImage; strip_controlnet removes the unused chains so the workflow
+    # runs without the controlnet-union-sdxl model installed.
+    "depth_image": [("220", "inputs", "image")],
+    "pose_image":  [("230", "inputs", "image")],
+    "canny_image": [("240", "inputs", "image")],
+    # Per-control strengths (baked defaults when unset).
+    "depth_strength": [("222", "inputs", "strength")],
+    "pose_strength":  [("232", "inputs", "strength")],
+    "canny_strength": [("242", "inputs", "strength")],
+    "depth_start": [("222", "inputs", "start_percent")],
+    "depth_end":   [("222", "inputs", "end_percent")],
+    "pose_start":  [("232", "inputs", "start_percent")],
+    "pose_end":    [("232", "inputs", "end_percent")],
+    "canny_start": [("242", "inputs", "start_percent")],
+    "canny_end":   [("242", "inputs", "end_percent")],
 }
 
 # ── Flux.1 Dev firstpass ──────────────────────────────────────────────────
@@ -65,10 +76,8 @@ _FLUX_BASE_PARAMS: Dict[str, List[Tuple[str, str, str]]] = {
     "seed": [("82", "inputs", "seed")],
     "width": [("99", "inputs", "value1")],
     "height": [("99", "inputs", "value2")],
-    "mapping_styles": [("108", "inputs", "text")],
-    "image_lora_mapping": [("93", "inputs", "image_lora_mapping")],
-    "lora_mapping": [("93", "inputs", "lora_mapping")],
-    "path": [("93", "inputs", "path")],
+    "resolved_prompt": [("29", "inputs", "text")],
+    "lora_stack": [("90", "inputs", "lora_stack")],
     "checkpoint": [("83", "inputs", "unet_name")],
     "output_prefix": [("110", "inputs", "filename_prefix")],
     "flux_guidance": [("86", "inputs", "guidance")],
@@ -81,6 +90,20 @@ _FLUX_BASE_PARAMS: Dict[str, List[Tuple[str, str, str]]] = {
 IMAGE_FIRST_FLUX_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
     **_FLUX_BASE_PARAMS,
     "save_latent_prefix": [("200", "inputs", "filename_prefix")],
+    # Optional union-ControlNet branch (210–242). strip_controlnet removes the
+    # unused chains; runs without the flux union model installed.
+    "depth_image": [("220", "inputs", "image")],
+    "pose_image":  [("230", "inputs", "image")],
+    "canny_image": [("240", "inputs", "image")],
+    "depth_strength": [("222", "inputs", "strength")],
+    "pose_strength":  [("232", "inputs", "strength")],
+    "canny_strength": [("242", "inputs", "strength")],
+    "depth_start": [("222", "inputs", "start_percent")],
+    "depth_end":   [("222", "inputs", "end_percent")],
+    "pose_start":  [("232", "inputs", "start_percent")],
+    "pose_end":    [("232", "inputs", "end_percent")],
+    "canny_start": [("242", "inputs", "start_percent")],
+    "canny_end":   [("242", "inputs", "end_percent")],
 }
 
 # ── Anima (Lumina2) firstpass ────���────────────────────────────────────────
@@ -93,10 +116,8 @@ _ANIMA_BASE_PARAMS: Dict[str, List[Tuple[str, str, str]]] = {
     "seed": [("82", "inputs", "seed")],
     "width": [("99", "inputs", "value1")],
     "height": [("99", "inputs", "value2")],
-    "mapping_styles": [("108", "inputs", "text")],
-    "image_lora_mapping": [("93", "inputs", "image_lora_mapping")],
-    "lora_mapping": [("93", "inputs", "lora_mapping")],
-    "path": [("93", "inputs", "path")],
+    "resolved_prompt": [("29", "inputs", "text")],
+    "lora_stack": [("90", "inputs", "lora_stack")],
     "checkpoint": [("83", "inputs", "unet_name")],
     "output_prefix": [("110", "inputs", "filename_prefix")],
     # Anima: CFGGuider with Cfg Literal (25); BasicScheduler (35); KSamplerSelect (20).
@@ -119,10 +140,8 @@ _ZIMAGE_BASE_PARAMS: Dict[str, List[Tuple[str, str, str]]] = {
     "seed": [("82", "inputs", "seed")],
     "width": [("99", "inputs", "value1")],
     "height": [("99", "inputs", "value2")],
-    "mapping_styles": [("108", "inputs", "text")],
-    "image_lora_mapping": [("93", "inputs", "image_lora_mapping")],
-    "lora_mapping": [("93", "inputs", "lora_mapping")],
-    "path": [("93", "inputs", "path")],
+    "resolved_prompt": [("29", "inputs", "text")],
+    "lora_stack": [("90", "inputs", "lora_stack")],
     "checkpoint": [("83", "inputs", "unet_name")],
     # Z-Image: BasicGuider (no CFG); BasicScheduler (35) steps; KSamplerSelect (20) sampler.
     "steps": [("35", "inputs", "steps")],
@@ -133,6 +152,49 @@ _ZIMAGE_BASE_PARAMS: Dict[str, List[Tuple[str, str, str]]] = {
 IMAGE_FIRST_ZIMAGE_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
     **_ZIMAGE_BASE_PARAMS,
     "save_latent_prefix": [("200", "inputs", "filename_prefix")],
+    # Optional union-ControlNet branch (210–242). strip_controlnet removes the
+    # unused chains; runs without the Z-Image union ControlNet installed.
+    "depth_image": [("220", "inputs", "image")],
+    "pose_image":  [("230", "inputs", "image")],
+    "canny_image": [("240", "inputs", "image")],
+    "depth_strength": [("222", "inputs", "strength")],
+    "pose_strength":  [("232", "inputs", "strength")],
+    "canny_strength": [("242", "inputs", "strength")],
+    "depth_start": [("222", "inputs", "start_percent")],
+    "depth_end":   [("222", "inputs", "end_percent")],
+    "pose_start":  [("232", "inputs", "start_percent")],
+    "pose_end":    [("232", "inputs", "end_percent")],
+    "canny_start": [("242", "inputs", "start_percent")],
+    "canny_end":   [("242", "inputs", "end_percent")],
+}
+
+# ── Krea 2 Turbo firstpass — the FIRST fully direct-path arch ───────────────
+# No BranchingWildcard anywhere: the client-resolved `resolved_prompt` feeds
+# CLIPTextEncode (29) directly and `lora_stack` fills a literal CR LoRA Stack
+# (90). Plain KSampler (61): 12 steps, CFG 1.0, euler/beta. Loaders follow the
+# official template: UNETLoader (83, krea2_turbo_fp8_scaled) + CLIPLoader
+# (84, qwen3vl_4b_fp8_scaled, type "krea2") + Qwen Image VAE (85).
+_KREA2_BASE_PARAMS: Dict[str, List[Tuple[str, str, str]]] = {
+    "positive_prompt":  [],
+    "resolved_prompt":  [("29", "inputs", "text")],
+    "negative_prompt":  [("27", "inputs", "text")],
+    "lora_stack":       [("90", "inputs", "lora_stack")],
+    "seed":             [("61", "inputs", "seed")],
+    "checkpoint":       [("83", "inputs", "unet_name")],
+}
+
+IMAGE_FIRST_KREA2_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
+    **_KREA2_BASE_PARAMS,
+    # Optional depth control (facok pack): the branch (202/203/204/205) is
+    # stripped by strip_krea2_control when no depth_image is provided.
+    "depth_image":      [("202", "inputs", "image")],
+    "width":            [("14", "inputs", "width")],
+    "height":           [("14", "inputs", "height")],
+    "steps":            [("61", "inputs", "steps")],
+    "cfg":              [("61", "inputs", "cfg")],
+    "sampler":          [("61", "inputs", "sampler_name")],
+    "output_prefix":    [("110", "inputs", "filename_prefix")],
+    "save_latent_prefix": [("200", "inputs", "filename_prefix")],
 }
 
 # Step 2 (secondpass): base params + latent_filename for LoadLatent node 201
@@ -141,19 +203,20 @@ IMAGE_SECOND_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
     **_BASE_PARAMS,
     "output_prefix": [("109", "inputs", "filename_prefix")],
     "latent_filename": [("201", "inputs", "latent")],
+    # Refine steps are baked in the workflow (BasicScheduler node 5) — the
+    # firstpass steps target (35) doesn't exist here. Dead target removed.
+    "steps": [],
 }
 
 # Per-arch secondpass (Flux / Anima / Z-Image). These mirror their firstpass
 # loaders but load the step-1 latent (node 201), upscale it (node 11), and refine
 # with a baked denoise. Only plumbing is injected — steps/cfg/sampler/denoise stay
 # in the workflow JSON so the refine settings are tuned there, not overridden by
-# the firstpass arch settings. Node-ID contract: 201 latent, 109 save, 108 mapping,
-# 93 BW, 82 seed, 83 UNET.
+# the firstpass arch settings. Node-ID contract: 201 latent, 109 save, 29 prompt,
+# 90 LoRA stack, 82 seed, 83 UNET.
 _SECOND_ARCH_COMMON: Dict[str, List[Tuple[str, str, str]]] = {
-    "mapping_styles": [("108", "inputs", "text")],
-    "image_lora_mapping": [("93", "inputs", "image_lora_mapping")],
-    "lora_mapping": [("93", "inputs", "lora_mapping")],
-    "path": [("93", "inputs", "path")],
+    "resolved_prompt": [("29", "inputs", "text")],
+    "lora_stack": [("90", "inputs", "lora_stack")],
     "seed": [("82", "inputs", "seed")],
     "checkpoint": [("83", "inputs", "unet_name")],
     "output_prefix": [("109", "inputs", "filename_prefix")],
@@ -169,12 +232,24 @@ IMAGE_SECOND_ANIMA_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
 
 IMAGE_SECOND_ZIMAGE_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = dict(_SECOND_ARCH_COMMON)
 
+# Krea 2 refine: direct-path plumbing only (steps/cfg/sampler/denoise are
+# baked in the workflow JSON, matching the other archs' refine philosophy).
+IMAGE_SECOND_KREA2_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
+    **_KREA2_BASE_PARAMS,
+    "output_prefix":   [("109", "inputs", "filename_prefix")],
+    "latent_filename": [("201", "inputs", "latent")],
+}
+
 # Step 3 (thirdpass): base params + input_image for LoadImage node 202
 # Override output_prefix to point at step 3's SaveImage (node 79)
 IMAGE_THIRD_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
     **_BASE_PARAMS,
     "output_prefix": [("79", "inputs", "filename_prefix")],
     "input_image": [("202", "inputs", "image")],
+    # Upscale steps/sampler are baked in the FaceDetailer/upscaler nodes —
+    # the firstpass targets (35/20) don't exist here. Dead targets removed.
+    "steps": [],
+    "sampler": [],
 }
 
 # ── Prompt generation workflow (Ollama → LTX prompt) ───────────────────────
@@ -358,18 +433,53 @@ EDIT_CAMERA_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
 
 # ── SAM segmentation + background removal (swappable workflows) ─────────────
 #
-# These are intentionally minimal — the user creates the workflow in ComfyUI
-# with whatever SAM / BG-removal nodes they have installed, then exports as
-# API format.  The only injected parameter is the source image filename.
-#
-# Default assumes LoadImage is node "1".  Adjust if your workflow differs.
+# The bundled sam_segment.json targets ComfyUI's NATIVE SAM 3.1 nodes
+# (LoadImage 1 → CheckpointLoaderSimple 2 → CLIPTextEncode 3 → SAM3_Detect 4
+# → JoinImageWithAlpha 5 → SaveImage 9): concept prompt + optional point
+# refinement, one RGBA cutout per detected instance. Coords are JSON strings
+# like '[{"x": 50, "y": 120}]' in source-image pixels; they are only injected
+# when the request provides points (SAM3_Detect treats absent inputs as
+# "no points"). As always, users can bind their own workflow via the slot.
 
 SAM_SEGMENT_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
-    "source_image": [("1", "inputs", "image")],
+    "source_image":     [("1", "inputs", "image")],
+    "prompt":           [("3", "inputs", "text")],
+    "positive_coords":  [("4", "inputs", "positive_coords")],
+    "negative_coords":  [("4", "inputs", "negative_coords")],
+    "threshold":        [("4", "inputs", "threshold")],
+    "individual_masks": [("4", "inputs", "individual_masks")],
 }
 
 BG_REMOVE_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
     "source_image": [("1", "inputs", "image")],
+}
+
+# ── Reference preprocessing (pose/depth/lineart/canny) ──────────────────────
+# Bundled starter workflows use LoadImage (1) → preprocessor (2) → SaveImage (9).
+_PREPROCESS_BASE: Dict[str, List[Tuple[str, str, str]]] = {
+    "source_image": [("1", "inputs", "image")],
+    "resolution":   [("2", "inputs", "resolution")],
+}
+
+PREPROCESS_POSE_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = dict(_PREPROCESS_BASE)
+PREPROCESS_DEPTH_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = dict(_PREPROCESS_BASE)
+PREPROCESS_LINEART_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = dict(_PREPROCESS_BASE)
+PREPROCESS_CANNY_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
+    **_PREPROCESS_BASE,
+    "low_threshold":  [("2", "inputs", "low_threshold")],
+    "high_threshold": [("2", "inputs", "high_threshold")],
+}
+
+# ── vid2vid (user-supplied workflow, engine-specific) ───────────────────────
+# Convention: VHS_LoadVideo (1) source, CLIPTextEncode (6/7) prompts,
+# sampler seed/denoise on node 3, output on node 9. Users with different
+# graphs bind their nodes via the feature workflow slot instead.
+VID2VID_PARAM_MAP: Dict[str, List[Tuple[str, str, str]]] = {
+    "source_video":    [("1", "inputs", "video")],
+    "positive_prompt": [("6", "inputs", "text")],
+    "negative_prompt": [("7", "inputs", "text")],
+    "seed":            [("3", "inputs", "seed")],
+    "denoise":         [("3", "inputs", "denoise")],
 }
 
 # ── Character showcase (two-stage WAN pipeline) ─────────────────────────────
@@ -426,11 +536,17 @@ PARAM_MAP: Dict[str, Dict[str, List[Tuple[str, str, str]]]] = {
     "image_first_flux": IMAGE_FIRST_FLUX_PARAM_MAP,
     "image_first_anima": IMAGE_FIRST_ANIMA_PARAM_MAP,
     "image_first_zimage": IMAGE_FIRST_ZIMAGE_PARAM_MAP,
+    "image_first_krea2": IMAGE_FIRST_KREA2_PARAM_MAP,
     "image_second": IMAGE_SECOND_PARAM_MAP,
     "image_second_flux": IMAGE_SECOND_FLUX_PARAM_MAP,
     "image_second_anima": IMAGE_SECOND_ANIMA_PARAM_MAP,
     "image_second_zimage": IMAGE_SECOND_ZIMAGE_PARAM_MAP,
+    "image_second_krea2": IMAGE_SECOND_KREA2_PARAM_MAP,
     "image_third": IMAGE_THIRD_PARAM_MAP,
+    # Detail pass reuses the second-pass plumbing (same node ids: 83 ckpt, 90 LoRA
+    # stack, 201 latent, 29 prompt, 82 seed, 109 save). apply_param_map skips the
+    # re-sample targets (20/35/99) that image_detail.json omits.
+    "image_detail": IMAGE_SECOND_PARAM_MAP,
     "video_prompt": VIDEO_PROMPT_PARAM_MAP,
     "video_single": VIDEO_SINGLE_PARAM_MAP,
     "video_transition": VIDEO_TRANSITION_PARAM_MAP,
@@ -440,6 +556,11 @@ PARAM_MAP: Dict[str, Dict[str, List[Tuple[str, str, str]]]] = {
     "edit_camera": EDIT_CAMERA_PARAM_MAP,
     "sam_segment": SAM_SEGMENT_PARAM_MAP,
     "bg_remove": BG_REMOVE_PARAM_MAP,
+    "preprocess_pose": PREPROCESS_POSE_PARAM_MAP,
+    "preprocess_depth": PREPROCESS_DEPTH_PARAM_MAP,
+    "preprocess_lineart": PREPROCESS_LINEART_PARAM_MAP,
+    "preprocess_canny": PREPROCESS_CANNY_PARAM_MAP,
+    "vid2vid": VID2VID_PARAM_MAP,
     "showcase_first": SHOWCASE_FIRST_PARAM_MAP,
     "showcase_second": SHOWCASE_SECOND_PARAM_MAP,
 }

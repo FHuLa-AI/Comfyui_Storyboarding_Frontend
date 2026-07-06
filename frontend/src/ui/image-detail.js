@@ -188,6 +188,22 @@ SB._showImageDetail = function (item, galleryItems, currentIdx) {
     }
     refineBar.appendChild(btn3);
 
+    // Workshop entry (phase B2): fix / split / extract from any gallery
+    // image. No callback needed — every verb result registers its lineage
+    // in the asset registry, so edits join this image's book automatically.
+    var wsBtn = document.createElement("button");
+    wsBtn.className = "detail-refine-btn detail-refine-btn--ws";
+    wsBtn.innerHTML = SB.craftIcon("wand", 13) + " Workshop";
+    wsBtn.title = "Open in the Workshop (change, re-angle, erase, extend, split, extract)";
+    wsBtn.addEventListener("click", function () {
+        if (!SB.workshop) return;
+        var stepNum = item._viewStep || 1;
+        var v = (item.steps || {})[String(stepNum)];
+        var url = stepNum === 1 ? item.url : ((Array.isArray(v) ? v[0] : v) || item.url);
+        SB.workshop.open(url, { label: "gallery" });
+    });
+    refineBar.appendChild(wsBtn);
+
     inner.appendChild(refineBar);
 
     // Inline preview area (for refinement progress)

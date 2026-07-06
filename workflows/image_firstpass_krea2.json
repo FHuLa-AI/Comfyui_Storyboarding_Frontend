@@ -1,0 +1,108 @@
+{
+  "14": {
+    "class_type": "EmptyLatentImage",
+    "_meta": { "title": "Empty Latent Image" },
+    "inputs": { "width": 896, "height": 1152, "batch_size": 1 }
+  },
+  "83": {
+    "class_type": "UNETLoader",
+    "_meta": { "title": "Load Diffusion Model (Krea 2 Turbo)" },
+    "inputs": { "unet_name": "krea2_turbo_fp8_scaled.safetensors", "weight_dtype": "default" }
+  },
+  "84": {
+    "class_type": "CLIPLoader",
+    "_meta": { "title": "CLIPLoader (Qwen3-VL 4B, krea2)" },
+    "inputs": { "clip_name": "qwen3vl_4b_fp8_scaled.safetensors", "type": "krea2", "device": "default" }
+  },
+  "85": {
+    "class_type": "VAELoader",
+    "_meta": { "title": "Load VAE (Qwen Image)" },
+    "inputs": { "vae_name": "qwen_image_vae.safetensors" }
+  },
+  "90": {
+    "class_type": "CR LoRA Stack",
+    "_meta": { "title": "LoRA Stack (filled from lora_stack param)" },
+    "inputs": {
+      "switch_1": "Off", "lora_name_1": "None", "model_weight_1": 1.0, "clip_weight_1": 1.0,
+      "switch_2": "Off", "lora_name_2": "None", "model_weight_2": 1.0, "clip_weight_2": 1.0,
+      "switch_3": "Off", "lora_name_3": "None", "model_weight_3": 1.0, "clip_weight_3": 1.0
+    }
+  },
+  "37": {
+    "class_type": "CR Apply LoRA Stack",
+    "_meta": { "title": "CR Apply LoRA Stack" },
+    "inputs": { "model": ["83", 0], "clip": ["84", 0], "lora_stack": ["90", 0] }
+  },
+  "29": {
+    "class_type": "CLIPTextEncode",
+    "_meta": { "title": "Positive Prompt (resolved_prompt)" },
+    "inputs": { "clip": ["37", 1], "text": "" }
+  },
+  "27": {
+    "class_type": "CLIPTextEncode",
+    "_meta": { "title": "Negative Prompt" },
+    "inputs": { "clip": ["37", 1], "text": "" }
+  },
+  "202": {
+    "class_type": "LoadImage",
+    "_meta": { "title": "Depth map (control) — branch auto-removed when unused" },
+    "inputs": { "image": "example.png", "upload": "image" }
+  },
+  "203": {
+    "class_type": "Krea2ControlImageEncode",
+    "_meta": { "title": "Encode depth (grayscale + minmax, per the depth LoRA)" },
+    "inputs": {
+      "control_image": ["202", 0],
+      "vae": ["85", 0],
+      "latent": ["14", 0],
+      "resize": "match_latent_size",
+      "upscale_method": "lanczos",
+      "crop": "center",
+      "channel_mode": "grayscale",
+      "normalize": "per_image_minmax",
+      "invert": false,
+      "batch_mode": "independent_images"
+    }
+  },
+  "204": {
+    "class_type": "Krea2ControlLoRALoader",
+    "_meta": { "title": "Krea2 depth Control LoRA" },
+    "inputs": { "model": ["37", 0], "lora_name": "depth-control-lora.safetensors", "strength": 1.0 }
+  },
+  "205": {
+    "class_type": "Krea2ControlApply",
+    "_meta": { "title": "Attach control latent" },
+    "inputs": { "model": ["204", 0], "control_latent": ["203", 0] }
+  },
+  "61": {
+    "class_type": "KSampler",
+    "_meta": { "title": "KSampler (Krea 2 Turbo: 12 steps, cfg 1, euler/beta)" },
+    "inputs": {
+      "model": ["205", 0],
+      "positive": ["29", 0],
+      "negative": ["27", 0],
+      "latent_image": ["14", 0],
+      "seed": 0,
+      "steps": 12,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "beta",
+      "denoise": 1
+    }
+  },
+  "23": {
+    "class_type": "VAEDecode",
+    "_meta": { "title": "VAE Decode" },
+    "inputs": { "samples": ["61", 0], "vae": ["85", 0] }
+  },
+  "110": {
+    "class_type": "SaveImage",
+    "_meta": { "title": "Save Image" },
+    "inputs": { "filename_prefix": "krea2/1st/krea2_gen", "images": ["23", 0] }
+  },
+  "200": {
+    "class_type": "SaveLatent",
+    "_meta": { "title": "Save Latent (for refinement)" },
+    "inputs": { "filename_prefix": "StoryBoard/latent", "samples": ["61", 0] }
+  }
+}

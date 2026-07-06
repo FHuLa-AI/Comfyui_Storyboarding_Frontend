@@ -49,6 +49,179 @@ SB._bestImage = function (item) {
     return item.imageUrl || item.url || null;
 };
 
+// ---- Image intake normalizer ----
+
+/**
+ * Read a dropped/picked image file and re-encode it to a clean, size-capped
+ * JPEG data URL via canvas. This makes any browser-supported format (webp,
+ * avif, huge phone photos…) safe for the ComfyUI upload path, which can 500
+ * on exotic or mislabeled payloads, and speeds up extraction.
+ *
+ * @param {File} file
+ * @param {number} [maxDim=1536]
+ * @returns {Promise<string>} data URL (falls back to the raw file on error)
+ */
+SB.normalizeImageFile = function (file, maxDim) {
+    maxDim = maxDim || 1536;
+    return new Promise(function (resolve) {
+        var reader = new FileReader();
+        reader.onerror = function () { resolve(null); };
+        reader.onload = function () {
+            var raw = reader.result;
+            var img = new Image();
+            img.onerror = function () { resolve(raw); };
+            img.onload = function () {
+                try {
+                    var w = img.naturalWidth, h = img.naturalHeight;
+                    var k = Math.min(1, maxDim / Math.max(w, h));
+                    var canvas = document.createElement("canvas");
+                    canvas.width = Math.max(1, Math.round(w * k));
+                    canvas.height = Math.max(1, Math.round(h * k));
+                    var ctx = canvas.getContext("2d");
+                    ctx.fillStyle = "#fff";                 // flatten alpha
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    resolve(canvas.toDataURL("image/jpeg", 0.92));
+                } catch (e) {
+                    resolve(raw);
+                }
+            };
+            img.src = raw;
+        };
+        reader.readAsDataURL(file);
+    });
+};
+
+// ---- Multi-character helper (phase 5) ----
+
+/**
+ * All character IDs on a shot, in order (first = primary).
+ * Reads the new `characterIds` array with fallback to the legacy scalar
+ * `characterId` — no data migration needed, old shots keep working.
+ */
+SB.shotCharacterIds = function (shot) {
+    if (!shot) return [];
+    if (Array.isArray(shot.characterIds) && shot.characterIds.length) {
+        return shot.characterIds.filter(Boolean);
+    }
+    return shot.characterId ? [shot.characterId] : [];
+};
+
+// ---- Direct prompt/LoRA resolution (BW-free path, phase "de-BW") ----
+//
+// The BranchingWildcard node resolves prompts + LoRA stacks server-side from
+// a path string. These helpers resolve the SAME information in the frontend
+// so it can be passed to ComfyUI directly (CLIPTextEncode text + a literal
+// LoRA stack) — no BW node required. Sent as `resolved_prompt` and
+// `lora_stack` params; bindable on user workflows via the feature slots.
+
+/**
+ * Build the full positive prompt from arch-resolved entity views.
+ * Order mirrors the BW mapping's path resolution: quality token, style,
+ * composition, angle, characters (all), action, location, expression, extra.
+ * Each entity contributes desc1 followed by its LoRA trigger words.
+ * desc2 is the VIDEO description and is deliberately excluded — the BW
+ * mapping joining it into the image text was a bug, not parity to keep.
+ */
+SB.buildResolvedPrompt = function (parts) {
+    var out = [];
+    function addText(t) {
+        if (t == null) return;
+        var s = String(t).trim();
+        if (s) out.push(s);
+    }
+    function addEntity(e) {
+        if (!e) return;
+        addText(e.desc1);
+        (Array.isArray(e.imageLoras) ? e.imageLoras : []).forEach(function (l) {
+            if (l) addText(l.trigger || l.triggerWord);
+        });
+    }
+    addText(parts.quality);
+    addEntity(parts.style);
+    addText(parts.composition);
+    addText(parts.angle);
+    (parts.characters || []).forEach(addEntity);
+    addEntity(parts.action);
+    addEntity(parts.location);
+    addText(parts.expression);
+    addText(parts.extra);
+    return out.filter(Boolean).join(", ");
+};
+
+/**
+ * Collect the literal LoRA stack for a set of arch-resolved entity views.
+ * @returns {Array<{path, strength}>} deduped by path (first strength wins)
+ */
+SB.buildLoraStackList = function (entities) {
+    var seen = {};
+    var stack = [];
+    (entities || []).forEach(function (e) {
+        if (!e) return;
+        (Array.isArray(e.imageLoras) ? e.imageLoras : []).forEach(function (l) {
+            if (!l || !l.path || seen[l.path]) return;
+            seen[l.path] = true;
+            var strength = (l.strength == null || l.strength === "") ? 1.0 : Number(l.strength);
+            stack.push({ path: l.path, strength: isNaN(strength) ? 1.0 : strength });
+        });
+    });
+    return stack;
+};
+
+/**
+ * Build per-character detail-pass regions — the real per-region LoRA isolation.
+ * Each placed character becomes a masked DetailerForEach pass (backend
+ * build_detailers, refine step 2) carrying ONLY that character's LoRA, so two
+ * strong character LoRAs stop bleeding into each other. Pure — unit tested.
+ *
+ * @param {Object} opts
+ *   regions:       [{ characterId, mask }]      the shot's per-actor silhouettes
+ *   resolvedChars: [{ id, desc1, imageLoras }]  arch-resolved character views
+ *   style:         resolved style view|null     style text/triggers + LoRAs
+ *   segments:      { [characterId]: prompt }    per-actor "what they're doing"
+ *   expression:    string|null
+ *   parts:         { body, face, hand }         set false to skip that pass
+ *   denoise:       number|null                  override the base denoise
+ * @returns {Array} detail_regions ([] when nothing is buildable)
+ *
+ * Each pass carries the STYLE alongside the character (prompt: style desc +
+ * triggers; loras: style LoRAs first, then the character's) — the reference
+ * workflow's detailer pipes keep the base_prompt + global LoRAs in play, and
+ * without them each re-rendered crop reverts to the checkpoint's generic look
+ * (live-confirmed 2026-07-06). Character isolation is untouched: no OTHER
+ * character ever enters a pass.
+ */
+SB.buildDetailRegions = function (opts) {
+    opts = opts || {};
+    var chars = opts.resolvedChars || [];
+    var segs = opts.segments || {};
+    var parts = opts.parts || {};
+    var style = opts.style || null;
+    return (opts.regions || []).map(function (rg) {
+        var rc = chars.find(function (c) { return c.id === rg.characterId; });
+        if (!rc || !rg.mask) return null;
+        var reg = {
+            mask: rg.mask,
+            prompt: SB.buildResolvedPrompt({
+                style: style,
+                characters: [rc],
+                expression: opts.expression || null,
+                extra: segs[rg.characterId] || "",
+            }),
+            // Style LoRAs + ONLY this character's LoRAs — the isolation
+            // guarantee is about OTHER characters, not the style.
+            loras: SB.buildLoraStackList([style, rc]),
+        };
+        if (parts.body === false) reg.body = false;
+        if (parts.face === false) reg.face = false;
+        if (parts.hand === false) reg.hand = false;
+        // Eyes pass is OPT-IN (reference face→eyes→hands; needs bbox/Eyes.pt).
+        if (parts.eyes === true) reg.eyes = true;
+        if (opts.denoise != null) reg.denoise = opts.denoise;
+        return reg;
+    }).filter(Boolean);
+};
+
 // ---- Meta helpers (previously duplicated inline) ----
 
 /**
@@ -110,11 +283,20 @@ SB._buildGenParams = function (opts) {
 
     function randPick(arr) { return arr.length ? arr[Math.floor(Math.random() * arr.length)] : null; }
 
-    // Determine entity selections
+    // Determine entity selections. Characters may be MULTIPLE (phase 5):
+    // opts.selections.characters accepts an id array; the first is primary.
+    var charEntities = [];
     var selected = {};
     if (opts.selections) {
         // Explicit selections (shot context): look up by ID
-        ["styles", "characters", "actions", "locations"].forEach(function (t) {
+        var rawChars = opts.selections.characters;
+        var charIds = Array.isArray(rawChars) ? rawChars.filter(Boolean)
+            : (rawChars ? [rawChars] : []);
+        charEntities = charIds.map(function (id) {
+            return (libs.characters || []).find(function (e) { return e.id === id; }) || null;
+        }).filter(Boolean);
+
+        ["styles", "actions", "locations"].forEach(function (t) {
             var id = opts.selections[t];
             if (id) {
                 selected[t] = (libs[t] || []).find(function (e) { return e.id === id; }) || null;
@@ -122,6 +304,7 @@ SB._buildGenParams = function (opts) {
                 selected[t] = null;
             }
         });
+        selected.characters = charEntities[0] || null;
     } else {
         // Auto selections (quick-gen): the TARGET entity drives the arch and NO
         // active/last-viewed selection of any type (style included) influences the
@@ -144,6 +327,7 @@ SB._buildGenParams = function (opts) {
                 selected[t] = randPick(SB.filterEntitiesForArch(list, qgArch));
             }
         });
+        if (selected.characters) charEntities = [selected.characters];
     }
 
     // Pick random composition and angle from settings
@@ -152,8 +336,11 @@ SB._buildGenParams = function (opts) {
     var angStr  = s.angles || "side,high,dutch,below,pov";
     var COMPOSITIONS = compStr.split(",").map(function (x) { return x.trim(); }).filter(Boolean);
     var ANGLES       = angStr.split(",").map(function (x) { return x.trim(); }).filter(Boolean);
-    var selComp  = randPick(COMPOSITIONS);
-    var selAngle = randPick(ANGLES);
+    // Random composition/angle descriptors are exploration noise for a
+    // deliberately-composed shot (stage + pose + controlnets), so the caller can
+    // skip them (opts.skipCompAngle). Quick-gen still gets the random variety.
+    var selComp  = opts.skipCompAngle ? null : randPick(COMPOSITIONS);
+    var selAngle = opts.skipCompAngle ? null : randPick(ANGLES);
 
     // Resolve entity paths with ancestor hints for disambiguation
     var hints = opts.ancestorHints || {};
@@ -162,33 +349,16 @@ SB._buildGenParams = function (opts) {
         var navPath = (SB._entityNavPath && SB._entityNavPath[t]) || [];
         return navPath.length ? navPath.join(",") : undefined;
     }
-    var resolvedChar = selected.characters ? SB._resolveEntityPath("characters", selected.characters, _navHint("characters")) : null;
+    // Resolve EVERY selected character (multi-character shots). The ancestor
+    // hint applies to the primary character only — extras resolve plainly.
+    var resolvedChars = charEntities.map(function (c, i) {
+        return SB._resolveEntityPath("characters", c, i === 0 ? _navHint("characters") : undefined);
+    }).filter(Boolean);
+    var resolvedChar = resolvedChars[0] || null;
     var resolvedAct  = selected.actions    ? SB._resolveEntityPath("actions",    selected.actions,    _navHint("actions"))    : null;
     var resolvedLoc  = selected.locations  ? SB._resolveEntityPath("locations",  selected.locations,  _navHint("locations"))  : null;
 
-    function pushResolved(pathParts, resolved) {
-        if (!resolved) return;
-        resolved.tags.forEach(function (t) { pathParts.push(t); });
-    }
-
-    // Build explicit BW path
     var selStyle = selected.styles;
-    var pathParts = ["Styles", selStyle ? (selStyle.tag || "").trim() : "nostyle", selComp, selAngle];
-
-    if (renderMode === "sprite") {
-        pushResolved(pathParts, resolvedChar);
-        pushResolved(pathParts, resolvedAct);
-        if (expression) pathParts.push(expression);
-    } else if (renderMode === "bg") {
-        pushResolved(pathParts, resolvedLoc);
-    } else {
-        // "scene" — all entities
-        pushResolved(pathParts, resolvedChar);
-        pushResolved(pathParts, resolvedAct);
-        pushResolved(pathParts, resolvedLoc);
-        if (expression) pathParts.push(expression);
-    }
-    var explicitPath = pathParts.join("/");
 
     // Resolve every entity's prompt + image LoRAs against the active style's
     // base-model arch: mismatched-arch image LoRAs are hard-excluded and prompts
@@ -199,23 +369,25 @@ SB._buildGenParams = function (opts) {
     var archResolved = SB.resolveLibsForArch(libs, modelArch);
     var resolvedLibs = archResolved.libs;
 
-    // Build combined mapping
-    var combinedMapping = SB.buildCombinedMapping(resolvedLibs);
     // Checkpoint: style's own → per-arch settings → (illustrious) global → null
     // so the per-arch workflow's built-in loader default stands.
     var checkpoint = SB.resolveCheckpoint(selStyle, modelArch, s);
 
     // Build meta with resolved chains
-    var leafChar = resolvedChar ? resolvedChar.chain[resolvedChar.chain.length - 1] : null;
+    var leafChars = resolvedChars.map(function (rc) { return rc.chain[rc.chain.length - 1]; });
+    var leafChar = leafChars[0] || null;
     var leafAct  = resolvedAct  ? resolvedAct.chain[resolvedAct.chain.length  - 1] : null;
     var leafLoc  = resolvedLoc  ? resolvedLoc.chain[resolvedLoc.chain.length  - 1] : null;
     var meta = {
         style:     SB.metaRef(selStyle),
         character: leafChar ? SB.metaRef(leafChar) : null,
+        // All characters on the shot (first = primary; mirrors .character)
+        characters: leafChars.map(function (lc) { return SB.metaRef(lc); }),
         action:    leafAct  ? SB.metaRef(leafAct)  : null,
         location:  leafLoc  ? SB.metaRef(leafLoc)  : null,
         _resolvedChains: {
             characters: SB.metaChain(resolvedChar),
+            charactersAll: resolvedChars.map(function (rc) { return SB.metaChain(rc); }),
             actions:    SB.metaChain(resolvedAct),
             locations:  SB.metaChain(resolvedLoc),
         },
@@ -234,7 +406,9 @@ SB._buildGenParams = function (opts) {
     }
     var folderParts = [];
     if (selStyle) folderParts.push(_sanitizeFolderName(selStyle.name));
-    _chainNames(resolvedChar).forEach(function (n) { folderParts.push(n); });
+    resolvedChars.forEach(function (rc) {
+        _chainNames(rc).forEach(function (n) { folderParts.push(n); });
+    });
     _chainNames(resolvedLoc).forEach(function (n) { folderParts.push(n); });
     _chainNames(resolvedAct).forEach(function (n) { folderParts.push(n); });
     var outputPrefix = folderParts.length ? folderParts.join("/") + "/img" : "img";
@@ -255,13 +429,73 @@ SB._buildGenParams = function (opts) {
         negativePrompt = [archNegative, "complex background, scenery, detailed environment"].filter(Boolean).join(", ");
     }
 
+    // ── Direct-path resolution (the ONLY prompt mechanism since the BW
+    // retirement, 2026-07-04): resolved_prompt → the positive text encode,
+    // lora_stack → the literal CR LoRA Stack node.
+    function _rv(t, ent) {
+        if (!ent) return null;
+        return (resolvedLibs[t] || []).find(function (e) { return e.id === ent.id; }) || ent;
+    }
+    var rvStyle = _rv("styles", selStyle);
+    var rvChars = leafChars.map(function (lc) { return _rv("characters", lc); }).filter(Boolean);
+    var rvAct = _rv("actions", leafAct);
+    var rvLoc = _rv("locations", leafLoc);
+
+    // Mirror the BW path shapes per render mode: "bg" resolves only
+    // style+location; "sprite" resolves style+characters+action (no location);
+    // "scene" resolves everything. The same gated set drives the prompt, the
+    // LoRA stack, and the negative additions.
+    var pChars = renderMode === "bg" ? [] : rvChars;
+    var pAct   = renderMode === "bg" ? null : rvAct;
+    var pLoc   = renderMode === "sprite" ? null : rvLoc;
+    var pExpr  = renderMode === "bg" ? null : expression;
+    // "Layout base + Identity passes" architecture (2026-07-06, see
+    // docs/multichar-architecture-2026-07-06.md — supersedes the AC/masked
+    // regional conditioning, which measurably softened the sample even with
+    // one region). The BASE prompt is ONE clean cond for ANY cast size:
+    // every character's text stays in it (style is bit-identical from 1 to N
+    // characters by construction); layout comes from the stage pose CN.
+    // Identity comes from the per-character detailer chain in refine step 2.
+    var regionalIds = opts.regionalCharIds || [];
+    var basePChars = pChars;
+    // With 2+ placed characters their LoRAs leave the global stack (two
+    // strong character LoRAs bleed into each other whole-frame) — each is
+    // applied at FULL strength inside its own silhouette by its identity
+    // pass instead. Single character: LoRA stays global as always.
+    var staged = regionalIds.length >= 2;
+    var loraChars = staged
+        ? pChars.filter(function (c) { return regionalIds.indexOf(c.id) < 0; })
+        : pChars;
+    var loraEntities = [rvStyle].concat(loraChars, [pAct, pLoc]);
+    var negEntities = [rvStyle].concat(pChars, [pAct, pLoc]);
+
+    var resolvedPrompt = SB.buildResolvedPrompt({
+        quality: SB.BASE_QUALITY_PROMPT,
+        style: rvStyle,
+        composition: selComp ? SB.compAnglePrompt(selComp, SB.COMP_PROMPTS) : "",
+        angle: selAngle ? SB.compAnglePrompt(selAngle, SB.ANGLE_PROMPTS) : "",
+        // ONE clean scene cond, cast size irrelevant: characters + action +
+        // location + expression all in the base (layout-base architecture).
+        characters: basePChars,
+        action: pAct,
+        location: pLoc,
+        expression: pExpr,
+        extra: [opts.extraPrompt || "", positivePrompt].filter(Boolean).join(", "),
+    });
+    var loraStack = SB.buildLoraStackList(loraEntities);
+
+    // Per-entity negative additions (arch-profile `negativeAdd`) — applied on
+    // the direct path; carried onto the resolved views by resolveLibsForArch.
+    var negAdds = negEntities.map(function (e) {
+        return e ? (e.negativeAdd || "").trim() : "";
+    }).filter(Boolean);
+    if (negAdds.length) {
+        negativePrompt = [negativePrompt].concat(negAdds).filter(Boolean).join(", ");
+    }
+
     return {
         params: {
             seed: s.imgSeed, width: archWidth, height: archHeight,
-            mapping_styles: combinedMapping,
-            image_lora_mapping: SB.buildImageLoraMapping(resolvedLibs),
-            lora_mapping: SB.buildWanLoraMapping(libs),
-            path: explicitPath,
             positive_prompt: positivePrompt,
             negative_prompt: negativePrompt,
             checkpoint: checkpoint,
@@ -270,8 +504,22 @@ SB._buildGenParams = function (opts) {
             cfg: SB.archSetting(s, modelArch, "cfg"),
             sampler: SB.archSetting(s, modelArch, "sampler"),
             output_prefix: outputPrefix,
+            resolved_prompt: resolvedPrompt,
+            lora_stack: loraStack,
         },
         meta: meta,
+        // Arch-resolved character views + style, so callers can build per-
+        // character region prompts (regional prompting): style + desc + triggers.
+        resolvedChars: rvChars,
+        resolvedStyle: rvStyle,
+        // Layout-base architecture: no masked background layer, no attention
+        // patch — kept as inert keys for caller compatibility.
+        backgroundPrompt: "",
+        attentionCouple: false,
+        acUnsupportedArch: null,
+        // 2+ placed characters → their identity comes from per-character
+        // detailer passes (refine step 2), not the base stack.
+        stagedIdentity: staged,
     };
 };
 
@@ -419,3 +667,4 @@ SB._runRefinement = async function (opts) {
         finishedStep: finishedStep,
     };
 };
+                                                                                                                                                                                                                     

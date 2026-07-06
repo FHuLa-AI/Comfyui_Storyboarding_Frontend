@@ -8,6 +8,7 @@ window.SB = window.SB || {};
 
 SB.NAV = [
     { id: "storyboard", label: "Board",      icon: "film" },
+    { id: "editor",     label: "Editor",     icon: "frame" },
     { id: "sep1",       type: "sep" },
     { id: "styles",     label: "Styles",     icon: "palette" },
     { id: "characters", label: "Characters", icon: "person" },
@@ -73,10 +74,13 @@ SB.renderFeaturePanels = function (featureId) {
         if (ap) { ap.classList.remove("char-ref-panel--visible"); ap.innerHTML = ""; }
     }
 
-    // Show mini-preview if a generation is running and we're navigating away
-    var gen = SB._activeEntityGen;
-    var isEntityPanel = ["styles", "characters", "locations", "actions"].indexOf(featureId) >= 0;
-    if (gen && !isEntityPanel) {
+    // Keep the mini-preview in sync with the job registry. This also rebuilds
+    // the tracking from active jobs when SB._activeEntityGen was clobbered
+    // (concurrent generations) so navigation never loses a running job.
+    if (SB.genProgress) {
+        SB.genProgress.syncMini(featureId);
+    } else if (SB._activeEntityGen &&
+               ["styles", "characters", "locations", "actions"].indexOf(featureId) < 0) {
         SB._showMiniPreview();
     }
     // Showcase runs keep a preview visible everywhere (inline on its panel,
@@ -91,6 +95,7 @@ SB.renderFeaturePanels = function (featureId) {
         case "locations":  SB.renderEntityEditor("locations", "Locations", "Locations and environments"); SB.renderEntityPreview("locations", "Location Wildcards"); break;
         case "actions":    SB.renderEntityEditor("actions", "Poses", "Poses and actions with LoRAs"); SB.renderEntityPreview("actions", "Pose Wildcards"); break;
         case "storyboard": SB.renderStoryboardEditor(); SB.renderStoryboardPreview(); break;
+        case "editor":     SB.renderEditorPanel(); break;
         case "settings":   SB.renderSettingsPanel(); break;
         default:           SB.renderStoryboardEditor(); SB.renderStoryboardPreview(); break;
     }

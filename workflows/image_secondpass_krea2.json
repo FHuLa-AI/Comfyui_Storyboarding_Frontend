@@ -1,0 +1,77 @@
+{
+  "201": {
+    "class_type": "LoadLatent",
+    "_meta": { "title": "Load Latent (from step 1)" },
+    "inputs": { "latent": "StoryBoard/latent_00001_.latent" }
+  },
+  "11": {
+    "class_type": "LatentUpscaleBy",
+    "_meta": { "title": "Upscale Latent By" },
+    "inputs": { "upscale_method": "nearest-exact", "scale_by": 1.5, "samples": ["201", 0] }
+  },
+  "83": {
+    "class_type": "UNETLoader",
+    "_meta": { "title": "Load Diffusion Model (Krea 2 Turbo)" },
+    "inputs": { "unet_name": "krea2_turbo_fp8_scaled.safetensors", "weight_dtype": "default" }
+  },
+  "84": {
+    "class_type": "CLIPLoader",
+    "_meta": { "title": "CLIPLoader (Qwen3-VL 4B, krea2)" },
+    "inputs": { "clip_name": "qwen3vl_4b_fp8_scaled.safetensors", "type": "krea2", "device": "default" }
+  },
+  "85": {
+    "class_type": "VAELoader",
+    "_meta": { "title": "Load VAE (Qwen Image)" },
+    "inputs": { "vae_name": "qwen_image_vae.safetensors" }
+  },
+  "90": {
+    "class_type": "CR LoRA Stack",
+    "_meta": { "title": "LoRA Stack (filled from lora_stack param)" },
+    "inputs": {
+      "switch_1": "Off", "lora_name_1": "None", "model_weight_1": 1.0, "clip_weight_1": 1.0,
+      "switch_2": "Off", "lora_name_2": "None", "model_weight_2": 1.0, "clip_weight_2": 1.0,
+      "switch_3": "Off", "lora_name_3": "None", "model_weight_3": 1.0, "clip_weight_3": 1.0
+    }
+  },
+  "37": {
+    "class_type": "CR Apply LoRA Stack",
+    "_meta": { "title": "CR Apply LoRA Stack" },
+    "inputs": { "model": ["83", 0], "clip": ["84", 0], "lora_stack": ["90", 0] }
+  },
+  "29": {
+    "class_type": "CLIPTextEncode",
+    "_meta": { "title": "Positive Prompt (resolved_prompt)" },
+    "inputs": { "clip": ["37", 1], "text": "" }
+  },
+  "27": {
+    "class_type": "CLIPTextEncode",
+    "_meta": { "title": "Negative Prompt" },
+    "inputs": { "clip": ["37", 1], "text": "" }
+  },
+  "61": {
+    "class_type": "KSampler",
+    "_meta": { "title": "KSampler (refine: baked denoise 0.55)" },
+    "inputs": {
+      "model": ["37", 0],
+      "positive": ["29", 0],
+      "negative": ["27", 0],
+      "latent_image": ["11", 0],
+      "seed": 0,
+      "steps": 12,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "beta",
+      "denoise": 0.55
+    }
+  },
+  "23": {
+    "class_type": "VAEDecode",
+    "_meta": { "title": "VAE Decode" },
+    "inputs": { "samples": ["61", 0], "vae": ["85", 0] }
+  },
+  "109": {
+    "class_type": "SaveImage",
+    "_meta": { "title": "Save Image (step 2)" },
+    "inputs": { "filename_prefix": "krea2/2nd/krea2_refine", "images": ["23", 0] }
+  }
+}

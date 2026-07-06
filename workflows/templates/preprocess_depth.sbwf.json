@@ -1,0 +1,33 @@
+{
+  "name": "Depth extractor (Depth Anything V2)",
+  "description": "Extracts a depth map from a reference image for depth-guided composition. Requires the comfyui_controlnet_aux node pack and the depth_anything_v2_vitl checkpoint (auto-downloaded by the node on first run). Rebind after re-exporting if your node version differs.",
+  "category": "preprocess",
+  "graph": {
+    "1": {
+      "class_type": "LoadImage",
+      "_meta": { "title": "Reference image" },
+      "inputs": { "image": "example.png", "upload": "image" }
+    },
+    "2": {
+      "class_type": "DepthAnythingV2Preprocessor",
+      "_meta": { "title": "Depth Anything V2" },
+      "inputs": {
+        "ckpt_name": "depth_anything_v2_vitl.pth",
+        "resolution": 1024,
+        "image": ["1", 0]
+      }
+    },
+    "9": {
+      "class_type": "SaveImage",
+      "_meta": { "title": "Depth map output" },
+      "inputs": { "filename_prefix": "SB_depth", "images": ["2", 0] }
+    }
+  },
+  "inputs": [
+    { "key": "source_image", "label": "Reference image", "type": "image", "node_id": "1", "field": "image", "default": null },
+    { "key": "resolution", "label": "Detection resolution", "type": "number", "node_id": "2", "field": "resolution", "default": 1024 }
+  ],
+  "outputs": [
+    { "node_id": "9", "kind": "image" }
+  ]
+}

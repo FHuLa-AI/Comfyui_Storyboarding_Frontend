@@ -205,11 +205,19 @@ SB.handleStoryboardSubmit = function (event) {
     event.preventDefault();
     const form = event.currentTarget;
     const el = form.elements;
+    // Multi-character (phase 5): the picker maintains a hidden characterIds
+    // input (primary first). characterId stays as the primary for legacy code.
+    const charIdsRaw = (el.characterIds ? el.characterIds.value : "") || "";
+    const characterIds = charIdsRaw.split(",").map(s => s.trim()).filter(Boolean);
+    if (!characterIds.length && form.characterId.value) {
+        characterIds.push(form.characterId.value);
+    }
     const shot = {
         id: `shot_${Date.now().toString(36)}`,
         label: form.shotLabel.value.trim() || `Shot ${SB.state.storyboardShots.length + 1}`,
         styleId: form.styleId.value || null,
-        characterId: form.characterId.value || null,
+        characterId: characterIds[0] || null,
+        characterIds: characterIds,
         locationId: form.locationId.value || null,
         actionId: form.actionId.value || null,
         notes: form.notes.value.trim(),
@@ -232,6 +240,7 @@ SB.handleStoryboardSubmit = function (event) {
     var keepScene = form.elements.sceneLabel ? form.elements.sceneLabel.value : "";
     var keepStyle = form.elements.styleId ? form.elements.styleId.value : "";
     var keepChar  = form.elements.characterId ? form.elements.characterId.value : "";
+    var keepChars = form.elements.characterIds ? form.elements.characterIds.value : "";
     var keepLoc   = form.elements.locationId ? form.elements.locationId.value : "";
     var keepAct   = form.elements.actionId ? form.elements.actionId.value : "";
     var keepCharAnc  = form.elements.characterIdAncestors ? form.elements.characterIdAncestors.value : "";
@@ -241,6 +250,7 @@ SB.handleStoryboardSubmit = function (event) {
     if (form.elements.sceneLabel) form.elements.sceneLabel.value = keepScene;
     if (form.elements.styleId)    form.elements.styleId.value = keepStyle;
     if (form.elements.characterId) form.elements.characterId.value = keepChar;
+    if (form.elements.characterIds) form.elements.characterIds.value = keepChars;
     if (form.elements.locationId) form.elements.locationId.value = keepLoc;
     if (form.elements.actionId)  form.elements.actionId.value = keepAct;
     // Restore ancestors

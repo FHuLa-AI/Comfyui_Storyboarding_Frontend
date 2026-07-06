@@ -311,6 +311,7 @@ SB.renderEntityEditor = function (type, title, subtitle) {
                 <option value="flux"${initialModelArch === "flux" ? " selected" : ""}>Flux.1 Dev</option>
                 <option value="anima"${initialModelArch === "anima" ? " selected" : ""}>Anima (Lumina2)</option>
                 <option value="z-image"${initialModelArch === "z-image" ? " selected" : ""}>Z-Image Turbo</option>
+                <option value="krea2"${initialModelArch === "krea2" ? " selected" : ""}>Krea 2 (Turbo)</option>
             </select>
         </div>` : "";
 

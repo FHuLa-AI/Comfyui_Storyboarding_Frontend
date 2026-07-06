@@ -119,13 +119,17 @@ SB._buildVideoKeywords = function (shot) {
     function find(list, id) { return list.find(function (e) { return e.id === id; }) || null; }
 
     var style     = find(libs.styles, shot.styleId);
-    var character = find(libs.characters, shot.characterId);
+    var chars     = SB.shotCharacterIds(shot).map(function (id) {
+        return find(libs.characters, id);
+    }).filter(Boolean);
     var location  = find(libs.locations, shot.locationId);
     var action    = find(libs.actions, shot.actionId);
 
     // Build keyword lines — desc2 for video/motion direction, desc1 as fallback
     if (style)     parts.push("Style: " + (style.desc2 || style.desc1 || style.name));
-    if (character) parts.push("Character: " + (character.desc2 || character.desc1 || character.name));
+    chars.forEach(function (character) {
+        parts.push("Character: " + (character.desc2 || character.desc1 || character.name));
+    });
     if (action)    parts.push("Action: " + (action.desc2 || action.desc1 || action.name));
     if (location)  parts.push("Location: " + (location.desc2 || location.desc1 || location.name));
     if (shot.notes) parts.push(shot.notes);
@@ -146,12 +150,16 @@ SB._buildVideoPrompt = function (shot) {
     function find(list, id) { return list.find(function (e) { return e.id === id; }) || null; }
 
     var style     = find(libs.styles, shot.styleId);
-    var character = find(libs.characters, shot.characterId);
+    var chars     = SB.shotCharacterIds(shot).map(function (id) {
+        return find(libs.characters, id);
+    }).filter(Boolean);
     var location  = find(libs.locations, shot.locationId);
     var action    = find(libs.actions, shot.actionId);
 
     if (style)     parts.push(style.desc2 || style.desc1 || "");
-    if (character) parts.push(character.desc2 || character.desc1 || "");
+    chars.forEach(function (character) {
+        parts.push(character.desc2 || character.desc1 || "");
+    });
     if (action)    parts.push(action.desc2 || action.desc1 || "");
     if (location)  parts.push(location.desc2 || location.desc1 || "");
     if (shot.notes) parts.push(shot.notes);
@@ -234,7 +242,7 @@ SB._generateVideoPrompt = async function (shotIdx, overlay, opts) {
         SB.jobs.start({
             type: "video_prompt", shotIdx: shotIdx, comfyUrl: comfy,
             clientId: clientId, promptId: promptId,
-            meta: { outputNode: outputNode },
+            meta: { outputNode: outputNode, shotId: shot && shot.id },
             onComplete: function (job, result) {
                 SB._endGenTracking();
                 var generatedText = result.text || null;
@@ -244,7 +252,7 @@ SB._generateVideoPrompt = async function (shotIdx, overlay, opts) {
                 }
 
                 if (generatedText) {
-                    var currentShot = SB.state.storyboardShots[shotIdx];
+                    var currentShot = SB.shotById(job.meta && job.meta.shotId, shotIdx);
                     if (currentShot) {
                         if (keywordsStoreKey) currentShot[keywordsStoreKey] = keywords;
                         if (storePromptKey) currentShot[storePromptKey] = generatedText;
@@ -450,7 +458,7 @@ SB._generateShotVideo = async function (shotIdx, overlay, promptText) {
         SB.jobs.start({
             type: "video", shotIdx: shotIdx, comfyUrl: comfy,
             clientId: clientId, promptId: promptId,
-            meta: { videoPrompt: promptText },
+            meta: { videoPrompt: promptText, shotId: shot && shot.id },
             onNode: function (job, info) {
                 var node = String(info.node);
                 console.log("[panels/video] onNode:", node);
@@ -510,7 +518,7 @@ SB._generateShotVideo = async function (shotIdx, overlay, promptText) {
                 if (_previewAnimator) { _previewAnimator.destroy(); _previewAnimator = null; }
                 var videoUrl = result.videoUrl;
                 if (videoUrl) {
-                    var currentShot = SB.state.storyboardShots[shotIdx];
+                    var currentShot = SB.shotById(job.meta && job.meta.shotId, shotIdx);
                     if (currentShot) {
                         // Save video to the current step's media entry
                         var step = currentShot._viewStep || 1;
@@ -578,11 +586,17 @@ SB._resolveShotWildcard = function (shot, opts) {
     var actionAncestors = usingActionOverride ? (opts.actionAncestors || undefined) : shot.actionAncestors;
 
     var style = byId(libs.styles, shot.styleId);
-    var charE = byId(libs.characters, shot.characterId);
+    var charEs = SB.shotCharacterIds(shot).map(function (id) {
+        return byId(libs.characters, id);
+    }).filter(Boolean);
     var actE  = byId(libs.actions, actionId);
     var locE  = byId(libs.locations, shot.locationId);
 
-    var resolvedChar = charE ? SB._resolveEntityPath("characters", charE, shot.characterAncestors || undefined) : null;
+    // Ancestor hint applies to the primary character; extras resolve plainly.
+    var resolvedChars = charEs.map(function (c, i) {
+        return SB._resolveEntityPath("characters", c,
+            i === 0 ? (shot.characterAncestors || undefined) : undefined);
+    }).filter(Boolean);
     var resolvedAct  = actE  ? SB._resolveEntityPath("actions",    actE,  actionAncestors || undefined) : null;
     var resolvedLoc  = locE  ? SB._resolveEntityPath("locations",  locE,  shot.locationAncestors  || undefined) : null;
 
@@ -596,7 +610,7 @@ SB._resolveShotWildcard = function (shot, opts) {
 
     var pathParts = ["Styles", style ? (style.tag || "").trim() : "nostyle", pick(COMPOSITIONS), pick(ANGLES)];
     function pushTags(r) { if (r) r.tags.forEach(function (t) { if (t) pathParts.push(t); }); }
-    pushTags(resolvedChar);
+    resolvedChars.forEach(pushTags);
     pushTags(resolvedAct);
     pushTags(resolvedLoc);
 
@@ -1011,7 +1025,8 @@ SB._generateTransitionVideo = async function (fromIdx, toIdx, panel) {
         SB.jobs.start({
             type: "transition", shotIdx: fromIdx, comfyUrl: comfy,
             clientId: clientId, promptId: promptId,
-            meta: { toIdx: toIdx, transitionPrompt: transitionPrompt },
+            meta: { toIdx: toIdx, transitionPrompt: transitionPrompt,
+                    shotId: shotA && shotA.id },
             onProgress: function (job, info) {
                 if (SB._activeEntityGen) SB._activeEntityGen.percent = info.percent || 0;
                 SB._updateMiniPreviewProgress(info.percent || 0);
@@ -1047,7 +1062,7 @@ SB._generateTransitionVideo = async function (fromIdx, toIdx, panel) {
                 if (_transAnimator) { _transAnimator.destroy(); _transAnimator = null; }
                 var videoUrl = result.videoUrl;
                 if (videoUrl) {
-                    var currentShotA = SB.state.storyboardShots[fromIdx];
+                    var currentShotA = SB.shotById(job.meta && job.meta.shotId, fromIdx);
                     if (currentShotA) {
                         currentShotA.transitionVideoUrl = videoUrl;
                         SB.saveStoryboardShots(SB.state.storyboardShots);
@@ -2195,8 +2210,4 @@ SB._subscribeResumePreview = function (job) {
         var st = document.getElementById("sviChainStatus");
         if (st && st.isConnected) st.textContent = "Resuming… " + (j.percent || 0) + "%";
     }));
-    offs.push(SB.jobs.on("complete", function (j) { if (j && j.id === job.id) cleanup(); }));
-    offs.push(SB.jobs.on("error", function (j) { if (j && j.id === job.id) cleanup(); }));
-};
-
-
+    offs.push(SB.jobs.on("complete", function (j)

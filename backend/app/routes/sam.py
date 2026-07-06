@@ -29,8 +29,13 @@ async def _upload_image_flexible(client: httpx.AsyncClient, comfyui_url: str,
     if image_input.startswith("data:"):
         header, b64 = image_input.split(",", 1)
         raw = base64.b64decode(b64)
-        ext = ".jpg" if ("jpeg" in header or "jpg" in header) else ".png"
-        content_type = "image/jpeg" if ext == ".jpg" else "image/png"
+        # Honor the ACTUAL mime type — mislabeling webp/avif bytes as PNG can
+        # make ComfyUI's upload validation fail with a 500.
+        mime = header[5:].split(";")[0].strip() or "image/png"
+        ext_map = {"image/jpeg": ".jpg", "image/jpg": ".jpg", "image/png": ".png",
+                   "image/webp": ".webp", "image/avif": ".avif", "image/gif": ".gif"}
+        ext = ext_map.get(mime, ".png")
+        content_type = mime if mime in ext_map else "image/png"
         filename = f"{prefix}_{uuid.uuid4().hex[:8]}{ext}"
         files = {"image": (filename, raw, content_type)}
         data = {"overwrite": "true"}
@@ -61,21 +66,74 @@ async def _upload_image_flexible(client: httpx.AsyncClient, comfyui_url: str,
     return up.json().get("name", filename)
 
 
+def build_sam_params(body: dict, source_name: str) -> dict:
+    """
+    Assemble the sam_segment param dict from a request body. Pure — unit
+    tested. Points arrive as [{"x": .., "y": ..}, ...] in SOURCE-image
+    pixels and are serialized to the JSON-string format SAM3_Detect expects;
+    absent values stay absent so the workflow's own defaults apply.
+    """
+    import json as _json
+
+    params = {"source_image": source_name}
+    prompt = (body.get("prompt") or "").strip()
+    if prompt:
+        params["prompt"] = prompt
+
+    for body_key, param_key in (("positive_points", "positive_coords"),
+                                ("negative_points", "negative_coords")):
+        pts = body.get(body_key)
+        if pts:
+            params[param_key] = _json.dumps(
+                [{"x": int(round(p["x"])), "y": int(round(p["y"]))} for p in pts])
+
+    if body.get("threshold") is not None:
+        params["threshold"] = float(body["threshold"])
+    if body.get("individual_masks") is not None:
+        params["individual_masks"] = bool(body["individual_masks"])
+    return params
+
+
+def strip_conditioning_for_points(graph: dict, params: dict) -> bool:
+    """
+    SAM3_Detect runs text and point prompts as SEPARATE paths and unions the
+    masks — points never refine a text detection. Points select ONE subject.
+    So when the request has points but no prompt, drop the text-conditioning
+    link from any SAM3_Detect node, otherwise the workflow's baked-in prompt
+    ("person") would add everyone back. Pure — unit tested.
+    """
+    has_points = "positive_coords" in params or "negative_coords" in params
+    if not has_points or "prompt" in params:
+        return False
+    changed = False
+    for node in graph.values():
+        if isinstance(node, dict) and node.get("class_type") == "SAM3_Detect" \
+                and "conditioning" in node.get("inputs", {}):
+            del node["inputs"]["conditioning"]
+            changed = True
+    return changed
+
+
 @router.post("/api/sam/segment")
 async def api_sam_segment(request: Request):
     """
-    Run SAM auto-segmentation.  Returns prompt_id for WebSocket tracking.
-    The workflow output is a color-coded segment map image.
+    Promptable segmentation (SAM 3.1 bundled). Returns prompt_id for
+    WebSocket tracking. With the bundled workflow the output is one RGBA
+    cutout image per detected instance.
 
     Body: {
-        "image_url": str    // source image (/view URL, http URL, data URL, or filename)
+        "image_url": str,             // /view URL, http URL, data URL, or filename
+        "prompt": str?,               // concept prompt, e.g. "person" or "cat, person:3"
+        "positive_points": [{x,y}]?,  // refine: include these spots (source px)
+        "negative_points": [{x,y}]?,  // refine: exclude these spots (source px)
+        "threshold": float?,          // detection confidence (default 0.5)
+        "individual_masks": bool?     // one output per instance (default true)
     }
 
-    Workflow: sam_segment.json
-      Required nodes:
-        - LoadImage node (ID configurable in param map) — receives source image
-        - SAM model loader + auto-segmenter
-        - SaveImage node — outputs the segment map
+    Workflow: sam_segment.json (swappable via the feature slot)
+      Bundled: LoadImage 1 → ckpt 2 → CLIPTextEncode 3 → SAM3_Detect 4 →
+      JoinImageWithAlpha 5 → SaveImage 9. Needs an up-to-date ComfyUI with
+      native SAM 3.1 and sam3.1_multiplex_fp16.safetensors in checkpoints.
     """
     body = await request.json()
     comfyui_url = comfyui_from_header(request)
@@ -103,7 +161,9 @@ async def api_sam_segment(request: Request):
         except Exception as e:
             return JSONResponse({"error": f"Failed to load SAM workflow: {e}"}, status_code=500)
 
-        apply_param_map(graph, "sam_segment", {"source_image": source_name})
+        sam_params = build_sam_params(body, source_name)
+        apply_param_map(graph, "sam_segment", sam_params)
+        strip_conditioning_for_points(graph, sam_params)
 
         try:
             qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id, preview_method=preview_method)

@@ -1,0 +1,33 @@
+{
+  "name": "Lineart extractor",
+  "description": "Extracts clean line art from a reference image for lineart-guided composition. Requires the comfyui_controlnet_aux node pack. Rebind after re-exporting if your node version differs.",
+  "category": "preprocess",
+  "graph": {
+    "1": {
+      "class_type": "LoadImage",
+      "_meta": { "title": "Reference image" },
+      "inputs": { "image": "example.png", "upload": "image" }
+    },
+    "2": {
+      "class_type": "LineArtPreprocessor",
+      "_meta": { "title": "Lineart" },
+      "inputs": {
+        "coarse": "disable",
+        "resolution": 1024,
+        "image": ["1", 0]
+      }
+    },
+    "9": {
+      "class_type": "SaveImage",
+      "_meta": { "title": "Lineart output" },
+      "inputs": { "filename_prefix": "SB_lineart", "images": ["2", 0] }
+    }
+  },
+  "inputs": [
+    { "key": "source_image", "label": "Reference image", "type": "image", "node_id": "1", "field": "image", "default": null },
+    { "key": "resolution", "label": "Detection resolution", "type": "number", "node_id": "2", "field": "resolution", "default": 1024 }
+  ],
+  "outputs": [
+    { "node_id": "9", "kind": "image" }
+  ]
+}

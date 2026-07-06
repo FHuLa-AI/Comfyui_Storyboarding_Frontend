@@ -42,9 +42,16 @@ def _read_json(path: str, default: Any = None):
 
 
 def _write_json(path: str, data: Any) -> None:
+    """Atomic JSON write: dump to a temp file, then os.replace() into place.
+
+    A crash or concurrent read mid-write can no longer corrupt the store —
+    readers always see either the old or the new complete file.
+    """
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, path)
 
 
 def _entity_path(entity_type: str) -> str:

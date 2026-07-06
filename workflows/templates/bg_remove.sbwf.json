@@ -1,0 +1,39 @@
+{
+  "name": "Background remover (rembg)",
+  "description": "Removes the background from an image, outputting a transparent PNG. Requires the WAS Node Suite (uses 'Image Rembg (Remove Background)'). If you use a different background remover (RMBG, BiRefNet, InSPyReNet), export your own workflow in API format, import it, and rebind source_image + the output node.",
+  "category": "preprocess",
+  "graph": {
+    "1": {
+      "class_type": "LoadImage",
+      "_meta": { "title": "Source image" },
+      "inputs": { "image": "example.png", "upload": "image" }
+    },
+    "2": {
+      "class_type": "Image Rembg (Remove Background)",
+      "_meta": { "title": "Remove background" },
+      "inputs": {
+        "images": ["1", 0],
+        "transparency": true,
+        "model": "u2net",
+        "post_processing": false,
+        "only_mask": false,
+        "alpha_matting": false,
+        "alpha_matting_foreground_threshold": 240,
+        "alpha_matting_background_threshold": 10,
+        "alpha_matting_erode_size": 10,
+        "background_color": "none"
+      }
+    },
+    "9": {
+      "class_type": "SaveImage",
+      "_meta": { "title": "Transparent PNG output" },
+      "inputs": { "filename_prefix": "SB_rmbg", "images": ["2", 0] }
+    }
+  },
+  "inputs": [
+    { "key": "source_image", "label": "Source image", "type": "image", "node_id": "1", "field": "image", "default": null }
+  ],
+  "outputs": [
+    { "node_id": "9", "kind": "image" }
+  ]
+}

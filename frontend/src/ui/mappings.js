@@ -1,7 +1,36 @@
 /**
- * mappings.js – Wildcard mapping builders for BranchingWildcard nodes.
+ * mappings.js – Wildcard mapping builders for BranchingWildcard nodes,
+ * plus the shared prompt vocabulary used by the direct (BW-free) path.
  */
 window.SB = window.SB || {};
+
+// ---- Direct-path prompt vocabulary (parity with the BW mapping) ----
+//
+// The BW combined mapping injects a base quality token at its root and
+// descriptor text for the composition/angle path segments. The direct path
+// reproduces the same text via these tables. Unknown/custom comp or angle
+// tags fall back to the raw tag itself, so user-defined entries in the
+// settings' compositions/angles lists still contribute prompt text (the BW
+// mapping silently dropped those).
+
+SB.BASE_QUALITY_PROMPT = "2d";
+
+SB.COMP_PROMPTS = {
+    Full: "full body in frame", portrait: "portrait shot",
+    negative: "negative space", iso: "isometric", diorama: "diorama",
+};
+
+SB.ANGLE_PROMPTS = {
+    side: "view from side", high: "high angle, view from above",
+    dutch: "dutch angle", below: "low angle, view from below", pov: "pov",
+};
+
+/** Descriptor text for a comp/angle tag; falls back to the raw tag. */
+SB.compAnglePrompt = function (tag, table) {
+    var t = (tag == null ? "" : String(tag)).trim();
+    if (!t) return "";
+    return (table && table[t] != null) ? table[t] : t;
+};
 
 SB.buildBranchingWildcardMapping = function (libs) {
     const styles     = libs.styles     || [];
@@ -726,6 +755,7 @@ SB.resolveLibsForArch = function (libs, arch) {
                 desc1: r.desc1,
                 desc2: r.desc2,
                 imageLoras: r.imageLoras,
+                negativeAdd: r.negativeAdd || "",
             });
         });
     });
