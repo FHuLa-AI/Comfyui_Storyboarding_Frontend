@@ -683,4 +683,33 @@ SB.jobs = (function () {
         job.completedAt = Date.now();
         _emit("cancel", job);
         if (job._cbs && job._cbs.onError) {
-            try { jo
+            try { job._cbs.onError(job); } catch (e) {}
+        }
+        _cleanup(job);
+        return ok;
+    }
+
+    // ---- Init ----
+    // NOTE: Do NOT call _restore() here. This IIFE runs at script-load time,
+    // before SB.db.init() has populated the cache from IndexedDB, so the read
+    // would always return null and in-flight jobs would be lost on refresh.
+    // main.js calls SB.jobs.restore() after SB.db.init() resolves instead.
+
+    return {
+        start: start,
+        cancel: cancel,
+        on: on,
+        restore: _restore,
+        getAll: getAll,
+        getActive: getActive,
+        isInProgress: isInProgress,
+        getById: getById,
+        getForShot: getForShot,
+        getForEntity: getForEntity,
+        rebuildGenFromJob: rebuildGenFromJob,
+        RETAIN_MS: RETAIN_MS,
+        MAX_JOB_AGE_MS: MAX_JOB_AGE_MS,
+        _applyRestoredResult: _applyRestoredResult,   // exposed for tests
+        _applyResult: _applyRestoredResult,           // unified save path (live + restored)
+    };
+})();

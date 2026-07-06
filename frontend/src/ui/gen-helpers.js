@@ -222,6 +222,76 @@ SB.buildDetailRegions = function (opts) {
     }).filter(Boolean);
 };
 
+/**
+ * Build the Qwen character-replace chain (M1-HAILMARY). The base image is
+ * generated purely for style/composition; each placed character then gets one
+ * sequential Qwen edit that REPLACES the generic figure with the character
+ * from a reference image. Pure — unit tested.
+ *
+ * Order: the placements array order. That is the de-facto z-order everywhere
+ * else (preview + composites paint later entries on top), so iterating as-is
+ * runs back→front: the front-most character is edited last and its pixels are
+ * never disturbed by a later edit.
+ *
+ * Reference fallback per character: explicit charRefs override → the stage
+ * reference photo (charPoses[id].refPreview) → the character's A-Pose
+ * (aposeByChar[id]) → null (entry kept; the runner must skip + warn).
+ *
+ * @param {Object} opts
+ *   placements:  [{ characterId, x, y, scale }]  stage placements (z-ordered)
+ *   charPoses:   { characterId: { refPreview } } stage ref photos
+ *   charRefs:    { characterId: { url } }        explicit ref overrides
+ *   aposeByChar: { characterId: url }            newest A-Pose per character
+ * @returns {Array<{ characterId, refUrl, positionHint, instruction }>}
+ */
+SB.buildReplaceChain = function (opts) {
+    opts = opts || {};
+    var placements = opts.placements || [];
+    var poses = opts.charPoses || {};
+    var refs = opts.charRefs || {};
+    var aposes = opts.aposeByChar || {};
+
+    // Left→right ranks for position hints.
+    var byX = placements.slice().sort(function (a, b) { return (a.x || 0) - (b.x || 0); });
+    function third(p) {
+        var x = p.x || 0;
+        return x < 1 / 3 ? "on the left" : x < 2 / 3 ? "in the middle" : "on the right";
+    }
+    var thirdCounts = {};
+    placements.forEach(function (p) {
+        var t = third(p);
+        thirdCounts[t] = (thirdCounts[t] || 0) + 1;
+    });
+    function ordinal(n) {
+        return n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : n + "th";
+    }
+    function hint(p) {
+        if (placements.length <= 1) return "";
+        var t = third(p);
+        if (thirdCounts[t] === 1) return t;
+        return ordinal(byX.indexOf(p) + 1) + " person from the left";
+    }
+
+    return placements.map(function (p) {
+        var id = p.characterId;
+        var override = refs[id] && refs[id].url;
+        var stageRef = poses[id] && poses[id].refPreview;
+        var refUrl = override || stageRef || aposes[id] || null;
+        var h = hint(p);
+        var subject = h
+            ? (h.indexOf("person from the left") >= 0 ? "the " + h : "the person " + h)
+            : "the person";
+        return {
+            characterId: id,
+            refUrl: refUrl,
+            positionHint: h,
+            instruction: "Replace " + subject + " with the person in the " +
+                "reference image. Keep the pose, framing, and lighting, and " +
+                "retain the art style of the original image.",
+        };
+    });
+};
+
 // ---- Meta helpers (previously duplicated inline) ----
 
 /**
@@ -667,4 +737,3 @@ SB._runRefinement = async function (opts) {
         finishedStep: finishedStep,
     };
 };
-                                                                                                                                                                                                                     

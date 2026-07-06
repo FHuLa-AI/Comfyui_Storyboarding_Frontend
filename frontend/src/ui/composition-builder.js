@@ -72,6 +72,15 @@ SB.compositionBuilder = (function () {
             // Per-part toggles (body/face/hand; absent key = on) + denoise override.
             detailParts: {},
             detailDenoise: null,
+            // Identity mode for refine step 2 (M1-HAILMARY): "replace" = per-
+            // character Qwen-edit replacement from a reference image (chained
+            // back→front); "detailers" = the masked per-character detail pass.
+            // Default "replace" while it is being live-validated.
+            identityMode: "replace",
+            // Per-character replacement-reference overrides:
+            //   characterId → { url, label } (falls back to the stage ref
+            //   photo, then the character's newest A-Pose).
+            charRefs: {},
         };
     }
 
@@ -752,6 +761,11 @@ SB.compositionBuilder = (function () {
         });
         if (st.depthMap) st.depthMap.extracting = false;
         if (st.cannyMap) st.cannyMap.extracting = false;
+        // Drafts saved before M1-HAILMARY lack the identity-mode fields.
+        if (st.identityMode !== "detailers" && st.identityMode !== "replace") {
+            st.identityMode = "replace";
+        }
+        if (!st.charRefs || typeof st.charRefs !== "object") st.charRefs = {};
         return st;
     }
 
@@ -1940,4 +1954,206 @@ SB.compositionBuilder = (function () {
                     var c = _state && _state.charPoses[charId];
                     if (c) { c._maskBusy = false; _render(); }
                 },
-            
+            });
+        } catch (e) { cp._maskBusy = false; }
+    }
+
+    async function _extractPoseFor(charId) {
+        var st = _state;
+        var cp = st && st.charPoses[charId];
+        if (!cp || !cp.refPreview || cp.extracting) return;
+        cp.extracting = true;
+        _render();
+        // Ref added → pre-warm the subject mask + depth + canny (all cheap).
+        _extractMaskFor(charId);
+        _extractControlFor(charId, "depth");
+        _extractControlFor(charId, "canny");
+        try {
+            var flat = await _flattenForPose(cp.refPreview);
+            var res = await fetch(SB.getApiBaseUrl() + "/api/preprocess/pose", {
+                method: "POST",
+                headers: SB.comfyHeaders(),
+                body: JSON.stringify({ image_url: flat, resolution: POSE_EXTRACT_RES }),
+            });
+            var data = await res.json();
+            if (!res.ok) throw new Error(data.error || "Pose extraction failed");
+
+            SB.jobs.start({
+                type: "preprocess",
+                comfyUrl: SB.getComfyUrl(),
+                clientId: data.client_id,
+                promptId: data.prompt_id,
+                meta: { _genLabel: "Pose extract" },
+                onComplete: function (job, result) {
+                    // State first (survives close/re-open), then repaint if open
+                    if (_state && _state.charPoses[charId]) {
+                        var cp2 = _state.charPoses[charId];
+                        cp2.extracting = false;
+                        cp2.poseUrl = (result.outputs && result.outputs[0]) || null;
+                        // A shelf-drag reserved a spot on the stage — honour it.
+                        if (cp2.poseUrl && cp2.pendingSpot) {
+                            _state.placements.push({
+                                characterId: charId,
+                                x: cp2.pendingSpot.x, y: cp2.pendingSpot.y,
+                                scale: 0.38,
+                            });
+                            delete cp2.pendingSpot;
+                        }
+                        _render();
+                    }
+                },
+                onError: function (job) {
+                    if (_state && _state.charPoses[charId]) {
+                        _state.charPoses[charId].extracting = false;
+                        _render();
+                    }
+                    alert("Pose extraction failed: " + (job.error || "unknown error"));
+                },
+            });
+        } catch (e) {
+            cp.extracting = false;
+            _render();
+            alert(e.message);
+        }
+    }
+
+    // ---- Create the shot ----
+
+    async function _addShot() {
+        var st = _state;
+        if (!st || !st.styleId) return;
+
+        var sceneEl = document.querySelector('input[name="sceneLabel"]');
+        var chars = _ents("characters");
+        var intent = resolveShotIntent(st);
+
+        var composition = null;
+        var regionMasks = [];
+        var depthComposite = null, cannyComposite = null;
+        if (intent.mode === "stage") {
+            var segments = st.characterIds.map(function (id) {
+                return { characterId: id, prompt: (st.segments[id] || "").trim() };
+            }).filter(function (s) { return s.prompt; });
+
+            // Bake the placed skeletons into ONE pose map at shot resolution
+            var poseComposite = null;
+            if (st.placements.length) {
+                try { poseComposite = await compositePoseMap(st); }
+                catch (e) { console.warn("[comp] composite failed:", e); }
+            }
+
+            // Per-actor region masks → masked/regional prompting (native
+            // ConditioningSetMask; works on every arch, no ControlNet needed).
+            try { regionMasks = await compositeRegionMasks(st); }
+            catch (e) { console.warn("[comp] region masks failed:", e); }
+
+            // Overall depth/canny control maps: each actor's ref-derived map,
+            // clipped to its silhouette, over the dropped image as a backdrop.
+            try { depthComposite = await compositeControlMap(st, "depth"); }
+            catch (e) { console.warn("[comp] depth composite failed:", e); }
+            try { cannyComposite = await compositeControlMap(st, "canny"); }
+            catch (e) { console.warn("[comp] canny composite failed:", e); }
+
+            if (poseComposite || segments.length) {
+                var poses = {};
+                st.characterIds.forEach(function (id) {
+                    var cp = st.charPoses[id];
+                    if (cp && cp.poseUrl) poses[id] = cp.poseUrl;
+                });
+                composition = {
+                    mode: "stage",
+                    poseComposite: poseComposite,        // one big pose map (data URL)
+                    placements: st.placements.slice(),   // re-editable layout
+                    poses: poses,                        // per-character skeleton URLs
+                    segments: segments,
+                };
+            }
+        }
+
+        var shot = {
+            id: "shot_" + Date.now().toString(36),
+            label: "Shot " + (SB.state.storyboardShots.length + 1),
+            styleId: st.styleId,
+            characterId: st.characterIds[0] || null,
+            characterIds: st.characterIds.slice(),
+            locationId: st.locationId,
+            actionId: intent.actionId,
+            composition: composition,
+            depthMap: depthComposite || ((st.depthMap && st.depthMap.url) || null),
+            cannyMap: cannyComposite || ((st.cannyMap && st.cannyMap.url) || null),
+            regions: regionMasks.length ? regionMasks : null,
+            controlStrength: {
+                pose: st.ctrlStrength.pose,
+                depth: st.ctrlStrength.depth,
+                canny: st.ctrlStrength.canny,
+            },
+            controlStart: {
+                pose: st.ctrlStart.pose, depth: st.ctrlStart.depth, canny: st.ctrlStart.canny,
+            },
+            controlEnd: {
+                pose: st.ctrlEnd.pose, depth: st.ctrlEnd.depth, canny: st.ctrlEnd.canny,
+            },
+            attentionCouple: st.attentionCouple,
+            detailPass: st.detailPass !== false,
+            detailParts: st.detailParts || null,
+            detailDenoise: st.detailDenoise != null ? st.detailDenoise : null,
+            // M1-HAILMARY: identity mode for refine step 2 + the per-character
+            // replacement references resolved NOW (override → stage ref photo).
+            // The A-Pose fallback resolves at refine time (assets registry).
+            identityMode: st.identityMode === "detailers" ? "detailers" : "replace",
+            replaceRefs: (function () {
+                var out = {};
+                st.placements.forEach(function (p) {
+                    var id = p.characterId;
+                    var ov = st.charRefs && st.charRefs[id] && st.charRefs[id].url;
+                    var cp = st.charPoses && st.charPoses[id];
+                    out[id] = ov || (cp && cp.refPreview) || null;
+                });
+                return out;
+            })(),
+            notes: "",
+            sceneLabel: (sceneEl && sceneEl.value.trim()) || "",
+            speaker: "", dialogue: "", expression: "",
+            renpyTransition: "", renderMode: "scene",
+            orientation: st.orientation || "portrait",
+            characterAncestors: "", locationAncestors: "", actionAncestors: "",
+        };
+
+        // First character voices the shot by default
+        var prim = chars.find(function (c) { return c.id === shot.characterId; });
+        if (prim) shot.speaker = prim.name;
+
+        SB.state.storyboardShots.push(shot);
+        SB.saveStoryboardShots(SB.state.storyboardShots);
+        close();
+        SB.renderStoryboardPreview();
+        SB.toast("Shot added — tap its card to generate");
+    }
+
+    /** Segment prompts as one extra-prompt string (used at generation time). */
+    function segmentPrompt(shot) {
+        var c = shot && shot.composition;
+        if (!c || !c.segments || !c.segments.length) return "";
+        var chars = _ents("characters");
+        return c.segments.map(function (s) {
+            var e = chars.find(function (x) { return x.id === s.characterId; });
+            return (e ? e.tag + " " : "") + s.prompt;
+        }).join(", ");
+    }
+
+    return {
+        open: open, close: close, segmentPrompt: segmentPrompt,
+        // exposed for tests
+        placementRect: placementRect,
+        placedPreviewGeom: placedPreviewGeom,
+        compositePoseMap: compositePoseMap,
+        compositeRegionMasks: compositeRegionMasks,
+        stageDims: stageDims,
+        resolveShotIntent: resolveShotIntent,
+        poseCutCanvas: poseCutCanvas,
+        alphaBounds: alphaBounds,
+        partitionByReady: partitionByReady,
+        _sanitizeDraft: _sanitizeDraft,
+        _resolveSceneStyle: _resolveSceneStyle,
+    };
+})();

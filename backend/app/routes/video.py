@@ -821,4 +821,12 @@ async def api_showcase_pass2(request: Request):
         try:
             qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id, preview_method=preview_method, animated_preview=True)
         except httpx.HTTPError as e:
-            return JSONResponse({"error": f"ComfyUI
+            return JSONResponse({"error": f"ComfyUI error: {e}"}, status_code=502)
+
+    return {
+        "stage": "showcase_second",
+        "prompt_id": qr["prompt_id"],
+        "client_id": qr["client_id"],
+        "seed": seed,
+        "output_node": "883",
+    }

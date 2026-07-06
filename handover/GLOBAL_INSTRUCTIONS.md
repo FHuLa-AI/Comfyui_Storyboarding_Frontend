@@ -83,4 +83,34 @@ see should be working, tested code — that's the "zero back-and-forth" bar.
 
 ### For bugs, failures, and reworks — no halfway patches
 - **Diagnose the root cause before touching anything.** Write a test that
-  *reproduces the failure first*. Understand WHY, not just the symptom. 
+  *reproduces the failure first*. Understand WHY, not just the symptom. Do not start
+  editing on a hunch.
+- **No band-aids / "sudo fixes" / halfway patches.** If the correct fix is a full
+  rework, do the rework — grounded in the reproducing test — rather than a partial
+  patch that leaves the real cause in place. A solid test harness is what makes a
+  full rework safe; build the tests, then rework with confidence.
+- **Present the diagnosis + the fix approach** (targeted fix vs. full rework, with
+  tradeoffs) and get my sign-off *before* implementing — same discipline as a feature.
+- Every fix ships with the reproducing test (now green) and all existing tests green.
+
+## Code Style
+- Prefer `const`; use `let` only when reassignment is needed. Never use `var`.
+- Follow whatever conventions already exist in the project. Check existing files
+  before writing new ones.
+
+## Git
+- Write clear, concise commit messages: imperative mood, <72 chars.
+- Don't commit secrets, credentials, or environment files.
+- **Never use `git checkout` / `git reset --hard` / any destructive git to "undo"
+  work without confirming with me first** — the last commit may be old, so it can
+  wipe uncommitted work. To undo your own edits, revert them by hand.
+
+## Don'ts
+- Never use destructive commands (`rm -rf`, `Remove-Item -Recurse -Force`,
+  `rd /s /q`, etc.) on any directory outside the working project.
+- Never run database migrations without confirming with me first.
+- Never modify `.env` files or environment variables directly.
+- Never install global packages without asking.
+- Never push directly to `main` branches.
+- Don't refactor code outside the scope of the current task unless asked.
+- Don't add dependencies without discussing why they're needed first.

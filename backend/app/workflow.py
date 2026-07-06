@@ -760,4 +760,467 @@ def build_regional_upscale(graph: Dict[str, Any], p) -> bool:
             if isinstance(v, list) and len(v) == 2 and v[0] == iter_id:
                 n["inputs"][f] = [usd, 0]
     del graph[iter_id]
-    if prov_id and not _re
+    if prov_id and not _refs_node(graph, prov_id):
+        del graph[prov_id]
+    return True
+
+
+def build_mask_debug(p) -> Dict[str, Any]:
+    """
+    Standalone debug graph: renders EXACTLY the masks the identity pass
+    (build_detailers) will use — per character the soft-subtracted IDENTITY
+    BOX mask (body pass) and the FACE gate mask — as viewable images, without
+    running any sampling. Mirrors build_detailers' mask math 1:1 (kernel/
+    sigma, bbox squaring, neighbour soft-subtraction); parity is enforced by
+    test_detailers. Needs ``p.input_image`` (the image refine will run on,
+    for the size probe) and ``p.detail_regions``. Output prefixes:
+    ``SB_maskdbg/<n>_identity`` and ``SB_maskdbg/<n>_face``.
+    """
+    regions = _pval(p, "detail_regions") or []
+    base = _pval(p, "input_image")
+    graph: Dict[str, Any] = {}
+    nid = [1]
+
+    def nx():
+        s = str(nid[0]); nid[0] += 1
+        return s
+
+    img_id = nx()
+    graph[img_id] = {"class_type": "LoadImage",
+                     "inputs": {"image": base, "upload": "image"},
+                     "_meta": {"title": "Refine input (size probe)"}}
+    info_id = nx()
+    graph[info_id] = {"class_type": "ImpactImageInfo",
+                      "inputs": {"value": [img_id, 0]}}
+
+    prepped = []
+    for region in regions:
+        if not isinstance(region, dict) or not region.get("mask"):
+            continue
+        m = nx()
+        graph[m] = {"class_type": "LoadImage",
+                    "inputs": {"image": region["mask"], "upload": "image"}}
+        scaled = nx()
+        graph[scaled] = {"class_type": "ImageScale",
+                         "inputs": {"image": [m, 0], "upscale_method": "nearest-exact",
+                                    "width": [info_id, 2], "height": [info_id, 1],
+                                    "crop": "disabled"}}
+        m2m = nx()
+        graph[m2m] = {"class_type": "ImageToMask",
+                      "inputs": {"image": [scaled, 0], "channel": "red"}}
+        soft = nx()
+        graph[soft] = {"class_type": "ImpactGaussianBlurMask",
+                       "inputs": {"mask": [m2m, 0], "kernel_size": 30, "sigma": 20}}
+        prepped.append({"mask": [m2m, 0], "soft": [soft, 0]})
+
+    for i, pr in enumerate(prepped):
+        # Face gate: own mask minus neighbours' soft masks.
+        eff = pr["mask"]
+        for j, other in enumerate(prepped):
+            if j == i:
+                continue
+            sub = nx()
+            graph[sub] = {"class_type": "MaskComposite",
+                          "inputs": {"destination": eff, "source": other["soft"],
+                                     "x": 0, "y": 0, "operation": "subtract"}}
+            eff = [sub, 0]
+        pr["face_mask"] = eff
+        # Identity mask: grown silhouette + feather, minus neighbours' softs
+        # (MUST mirror build_detailers exactly — parity-tested).
+        grown = nx()
+        graph[grown] = {"class_type": "GrowMask",
+                        "inputs": {"mask": pr["mask"], "expand": 48,
+                                   "tapered_corners": True}}
+        fblur = nx()
+        graph[fblur] = {"class_type": "ImpactGaussianBlurMask",
+                        "inputs": {"mask": [grown, 0],
+                                   "kernel_size": 30, "sigma": 20}}
+        beff = [fblur, 0]
+        for j, other in enumerate(prepped):
+            if j == i:
+                continue
+            sub = nx()
+            graph[sub] = {"class_type": "MaskComposite",
+                          "inputs": {"destination": beff, "source": other["soft"],
+                                     "x": 0, "y": 0, "operation": "subtract"}}
+            beff = [sub, 0]
+        pr["box_mask"] = beff
+
+    for i, pr in enumerate(prepped):
+        for kind, ref in (("identity", pr["box_mask"]), ("face", pr["face_mask"])):
+            m2i = nx()
+            graph[m2i] = {"class_type": "MaskToImage", "inputs": {"mask": ref}}
+            sv = nx()
+            graph[sv] = {"class_type": "SaveImage",
+                         "inputs": {"filename_prefix": "SB_maskdbg/%d_%s" % (i + 1, kind),
+                                    "images": [m2i, 0]},
+                         "_meta": {"title": "Mask debug %d %s" % (i + 1, kind)}}
+    return graph
+
+
+def build_detailers(graph: Dict[str, Any], p) -> bool:
+    """
+    Per-character detail pass — the real per-region LoRA isolation.
+
+    A single Attention Couple pass separates cross-attention, not model weights,
+    so two strong character LoRAs on the global stack bleed features. This
+    replaces the shipped whole-frame FaceDetailers in the second pass with a
+    per-character ``DetailerForEach`` chain: for each character a full-body pass
+    (``MaskToSEGS`` of the silhouette) + face/hand passes (``BboxDetectorSEGS``
+    intersected with that character's mask via ``ImpactSegsAndMask``), each
+    sampled with ONLY that character's LoRA (its own ``CR LoRA Stack`` →
+    ``CR Apply LoRA Stack`` on the base checkpoint) and its own region prompt.
+    Because every detailer samples standalone, the character LoRA applies in full
+    and in isolation — no cross-bleed (adapted from the civitai
+    "Regional Conditioning with AttentionCouple (LoRA supported)" two-phase
+    workflow, minus its person-detector stack since we already have the masks).
+
+    Input ``p.detail_regions`` = ``[{mask, prompt, loras, body?, face?, hand?,
+    denoise?, hand_denoise?}, ...]`` (mask = uploaded white-on-black silhouette;
+    loras = that character's ``[{path, strength}]``). Chains
+    base image → char1 body→face→hand → char2 … → the existing SaveImage.
+    Sampler/tuning fields are inherited from the template FaceDetailer so per-arch
+    tuning carries over. Pure — unit tested (test_detailers.py). Node ids 700+.
+    Returns True when the chain was built (no-op + graph untouched otherwise).
+    """
+    regions = _pval(p, "detail_regions")
+    if not regions:
+        return False
+
+    fd_ids = [nid for nid, n in graph.items()
+              if isinstance(n, dict) and n.get("class_type") == "FaceDetailer"]
+    if not fd_ids:
+        return False
+    fd_set = set(fd_ids)
+
+    def _src(ref):
+        return ref[0] if isinstance(ref, list) and len(ref) == 2 else None
+
+    # Template = the FaceDetailer whose image is NOT fed by another FaceDetailer
+    # (the head of the shipped hand→face chain). Its inputs seed the shared
+    # sampler/tuning fields, the base image, negative, and vae for every pass.
+    template = graph[fd_ids[0]].get("inputs", {})
+    base_image_ref = template.get("image")
+    for fid in fd_ids:
+        inp = graph[fid].get("inputs", {})
+        if _src(inp.get("image")) not in fd_set:
+            template = inp
+            base_image_ref = inp.get("image")
+            break
+    negative_ref = template.get("negative")
+    vae_ref = template.get("vae")
+
+    # Classify the shipped detectors by their Ultralytics model_name.
+    face_bbox_ref = None
+    hand_bbox_ref = None
+    for fid in fd_ids:
+        bd = graph[fid].get("inputs", {}).get("bbox_detector")
+        prov = graph.get(_src(bd) or "", {})
+        name = str(prov.get("inputs", {}).get("model_name", "")).lower()
+        if "hand" in name:
+            hand_bbox_ref = bd
+        elif bd is not None:
+            face_bbox_ref = bd
+    if face_bbox_ref is None:
+        face_bbox_ref = graph[fd_ids[0]].get("inputs", {}).get("bbox_detector")
+    if hand_bbox_ref is None:
+        hand_bbox_ref = face_bbox_ref
+
+    # Base model + (clip-skipped) clip from the checkpoint, so each character's
+    # CR Apply LoRA Stack loads ONLY that character's LoRA on the base model.
+    ckpt_id = next((nid for nid, n in graph.items()
+                    if isinstance(n, dict)
+                    and n.get("class_type") == "CheckpointLoaderSimple"), None)
+    if not ckpt_id:
+        return False
+    base_model_ref = [ckpt_id, 0]
+    cls_id = next((nid for nid, n in graph.items()
+                   if isinstance(n, dict)
+                   and n.get("class_type") == "CLIPSetLastLayer"), None)
+    base_clip_ref = [cls_id, 0] if cls_id else [ckpt_id, 1]
+
+    nid = [700]
+
+    def nx():
+        s = str(nid[0]); nid[0] += 1
+        return s
+
+    _INHERIT = ("guide_size", "guide_size_for", "max_size", "seed", "cfg",
+                "sampler_name", "scheduler", "feather", "noise_mask",
+                "force_inpaint", "cycle", "inpaint_model", "noise_mask_feather",
+                "wildcard")
+
+    def _detailer(image_ref, segs_ref, model_ref, clip_ref, pos_ref, denoise, steps,
+                  cfg=None):
+        det = {k: template[k] for k in _INHERIT if k in template}
+        det.update({
+            "image": image_ref, "segs": segs_ref,
+            "model": model_ref, "clip": clip_ref, "vae": vae_ref,
+            "positive": pos_ref, "negative": negative_ref,
+            "steps": steps, "denoise": denoise,
+            # Reference 01-1: DenoiseScheduler hook (simple → 0.30) on every pass.
+            "detailer_hook": [hook_id, 0],
+        })
+        if cfg is not None:
+            det["cfg"] = cfg          # reference 04-1: hands run at CFG 1
+        # Identity-pass sizing (layout-base architecture, 2026-07-06): high
+        # inpaint resolution is what lets a character LoRA actually express —
+        # the practitioner norm is ~1536 max. Overrides the template's
+        # 512/1024 (which suited whole-frame face fixes, not identity work).
+        det["guide_size"] = 768
+        det["max_size"] = 1536
+        det.setdefault("guide_size_for", True)
+        det.setdefault("sampler_name", "dpmpp_2m")
+        det.setdefault("scheduler", "karras")
+        det.setdefault("feather", 7)
+        det.setdefault("noise_mask", True)
+        det.setdefault("force_inpaint", True)
+        det.setdefault("cycle", 1)
+        det.setdefault("wildcard", "")
+        did = nx()
+        graph[did] = {"class_type": "DetailerForEach", "inputs": det,
+                      "_meta": {"title": "Per-character detailer", "sb_detail": True}}
+        return [did, 0]
+
+    bbox_defaults = {
+        "threshold": template.get("bbox_threshold", 0.5),
+        "dilation": template.get("bbox_dilation", 10),
+        "crop_factor": float(template.get("bbox_crop_factor", 3)),
+        "drop_size": template.get("drop_size", 10),
+        "labels": "all",
+    }
+
+    def _bbox_segs(bbox_ref, image_ref, mask_ref):
+        seg = nx()
+        graph[seg] = {"class_type": "BboxDetectorSEGS",
+                      "inputs": dict(bbox_defaults, bbox_detector=bbox_ref, image=image_ref),
+                      "_meta": {"sb_detail": True}}
+        conf = nx()
+        graph[conf] = {"class_type": "ImpactSegsAndMask",
+                       "inputs": {"segs": [seg, 0], "mask": mask_ref},
+                       "_meta": {"sb_detail": True}}
+        return [conf, 0]
+
+    # Builder silhouettes are at builder resolution; the second-pass image is a
+    # different size. ImpactSegsAndMask (segs_bitwise_and_mask) does a raw numpy
+    # AND with NO resize, so every character mask must be scaled to the working
+    # image's exact size first. One size probe, reused per character.
+    info_id = nx()
+    graph[info_id] = {"class_type": "ImpactImageInfo",
+                      "inputs": {"value": base_image_ref},
+                      "_meta": {"title": "Working image size", "sb_detail": True}}
+
+    # Shared denoise-scheduler hook (reference 01-1: schedule 'simple',
+    # target_denoise 0.30) — referenced by every detailer via _detailer.
+    hook_id = nx()
+    graph[hook_id] = {"class_type": "DenoiseSchedulerDetailerHookProvider",
+                      "inputs": {"schedule_for_cycle": "simple",
+                                 "target_denoise": 0.30},
+                      "_meta": {"title": "Denoise scheduler", "sb_detail": True}}
+
+    # Pass 1 — load + size every character mask (face-mask subtraction below
+    # needs them all before any chain is built).
+    prepped = []
+    for region in regions:
+        if not isinstance(region, dict) or not region.get("mask"):
+            continue
+        img = nx()
+        graph[img] = {"class_type": "LoadImage",
+                      "inputs": {"image": region["mask"], "upload": "image"},
+                      "_meta": {"title": "Detail char mask", "sb_detail": True}}
+        scaled = nx()
+        graph[scaled] = {"class_type": "ImageScale",
+                         "inputs": {"image": [img, 0], "upscale_method": "nearest-exact",
+                                    "width": [info_id, 2], "height": [info_id, 1],
+                                    "crop": "disabled"},
+                         "_meta": {"title": "Fit mask to image", "sb_detail": True}}
+        m2m = nx()
+        graph[m2m] = {"class_type": "ImageToMask",
+                      "inputs": {"image": [scaled, 0], "channel": "red"},
+                      "_meta": {"sb_detail": True}}
+        # Soft copy for neighbour subtraction (2026-07-06): subtracting the
+        # HARD silhouette carved the exact neighbour outline out of a
+        # character's identity mask — the refiner couldn't touch the overlap
+        # seam at all. Subtracting a BLURRED copy keeps the neighbour's core
+        # fully protected while the boundary becomes a gradient the detailer
+        # can blend across.
+        soft = nx()
+        graph[soft] = {"class_type": "ImpactGaussianBlurMask",
+                       "inputs": {"mask": [m2m, 0], "kernel_size": 30, "sigma": 20},
+                       "_meta": {"title": "Soft silhouette (for subtraction)",
+                                 "sb_detail": True}}
+        prepped.append({"region": region, "mask": [m2m, 0], "soft": [soft, 0]})
+
+    # Face passes guard against neighbours (reference: SubtractMaskForEach):
+    # own mask MINUS every other character's BLURRED mask, so a face detected
+    # inside an overlap never re-renders with the wrong character's cond/LoRA
+    # — with a soft seam instead of a hard carve. Body/hand keep the full
+    # silhouette.
+    for i, pr in enumerate(prepped):
+        eff = pr["mask"]
+        for j, other in enumerate(prepped):
+            if j == i:
+                continue
+            sub = nx()
+            graph[sub] = {"class_type": "MaskComposite",
+                          "inputs": {"destination": eff, "source": other["soft"],
+                                     "x": 0, "y": 0, "operation": "subtract"},
+                          "_meta": {"title": "Face mask minus neighbours",
+                                    "sb_detail": True}}
+            eff = [sub, 0]
+        pr["face_mask"] = eff
+
+    # Eyes detector (reference 01-1: bbox/Eyes.pt) — created lazily, the eyes
+    # pass is OPT-IN per region (region.eyes) since the model file is an
+    # extra install.
+    _eyes_ref = []
+
+    def eyes_bbox_ref():
+        if not _eyes_ref:
+            pid = nx()
+            graph[pid] = {"class_type": "UltralyticsDetectorProvider",
+                          "inputs": {"model_name": "bbox/Eyes.pt"},
+                          "_meta": {"title": "Eyes detector", "sb_detail": True}}
+            _eyes_ref.append([pid, 0])
+        return _eyes_ref[0]
+
+    cur_image = base_image_ref
+    built = 0
+    for pr in prepped:
+        region = pr["region"]
+        mask_ref = pr["mask"]
+        face_mask_ref = pr["face_mask"]
+
+        stack_id = nx()
+        stack_node = {"class_type": "CR LoRA Stack",
+                      "inputs": {
+                          "switch_1": "Off", "lora_name_1": "None", "model_weight_1": 1.0, "clip_weight_1": 1.0,
+                          "switch_2": "Off", "lora_name_2": "None", "model_weight_2": 1.0, "clip_weight_2": 1.0,
+                          "switch_3": "Off", "lora_name_3": "None", "model_weight_3": 1.0, "clip_weight_3": 1.0,
+                      },
+                      "_meta": {"title": "Char LoRA stack", "sb_detail": True}}
+        fill_lora_stack_node(stack_node, region.get("loras") or [])
+        graph[stack_id] = stack_node
+        apply_id = nx()
+        graph[apply_id] = {"class_type": "CR Apply LoRA Stack",
+                           "inputs": {"model": base_model_ref, "clip": base_clip_ref,
+                                      "lora_stack": [stack_id, 0]},
+                           "_meta": {"sb_detail": True}}
+        model_ref = [apply_id, 0]
+        clip_ref = [apply_id, 1]
+
+        pos_id = nx()
+        graph[pos_id] = {"class_type": "CLIPTextEncode",
+                         "inputs": {"text": region.get("prompt") or "", "clip": clip_ref},
+                         "_meta": {"title": "Detail char prompt", "sb_detail": True}}
+        pos_ref = [pos_id, 0]
+
+        # BODY = the identity pass: it must re-render the character INTO their
+        # area, so its denoise default is 0.65 (0.4 was too weak for a LoRA to
+        # establish identity — practitioner norm 0.6–0.75). Face runs at the
+        # classic repair denoise 0.4 afterwards.
+        base_denoise = region.get("denoise", 0.65)
+        face_denoise = region.get("face_denoise", 0.4)
+        if region.get("body", True):
+            # Identity mask (2026-07-06 v2, per Fredrik's mask-preview debug):
+            # FULL character + margin, feathered. GROW the silhouette by 48px
+            # (room for the LoRA to change hair volume / clothing shape /
+            # build) then blur it (feathered edges the redraw blends across).
+            # The earlier bbox-squaring SEGS roundtrip produced fragmented
+            # partial boxes — this is simple primitives only. Neighbours'
+            # SOFT silhouettes are still subtracted so an overlapping
+            # neighbour never gets redrawn with the wrong identity.
+            grown = nx()
+            graph[grown] = {"class_type": "GrowMask",
+                            "inputs": {"mask": mask_ref, "expand": 48,
+                                       "tapered_corners": True},
+                            "_meta": {"title": "Identity mask +margin",
+                                      "sb_detail": True}}
+            fblur = nx()
+            graph[fblur] = {"class_type": "ImpactGaussianBlurMask",
+                            "inputs": {"mask": [grown, 0],
+                                       "kernel_size": 30, "sigma": 20},
+                            "_meta": {"title": "Identity mask feather",
+                                      "sb_detail": True}}
+            eff = [fblur, 0]
+            for other in prepped:
+                if other is pr:
+                    continue
+                sub = nx()
+                graph[sub] = {"class_type": "MaskComposite",
+                              "inputs": {"destination": eff, "source": other["soft"],
+                                         "x": 0, "y": 0, "operation": "subtract"},
+                              "_meta": {"title": "Identity minus neighbours (soft)",
+                                        "sb_detail": True}}
+                eff = [sub, 0]
+            seg = nx()
+            graph[seg] = {"class_type": "MaskToSEGS",
+                          "inputs": {"mask": eff, "combined": False,
+                                     "crop_factor": 3.0, "bbox_fill": False,
+                                     "drop_size": 10, "contour_fill": False},
+                          "_meta": {"sb_detail": True}}
+            cur_image = _detailer(cur_image, [seg, 0], model_ref, clip_ref, pos_ref, base_denoise, 20)
+            built += 1
+        if region.get("face", True):
+            fsegs = _bbox_segs(face_bbox_ref, cur_image, face_mask_ref)
+            cur_image = _detailer(cur_image, fsegs, model_ref, clip_ref, pos_ref, face_denoise, 20)
+            built += 1
+        if region.get("eyes"):
+            # Reference face→EYES→hands order; steps 20, denoise 0.45 (04-1).
+            esegs = _bbox_segs(eyes_bbox_ref(), cur_image, face_mask_ref)
+            cur_image = _detailer(cur_image, esegs, model_ref, clip_ref, pos_ref,
+                                  region.get("eyes_denoise", 0.45), 20)
+            built += 1
+        if region.get("hand", True):
+            hsegs = _bbox_segs(hand_bbox_ref, cur_image, mask_ref)
+            hand_denoise = region.get("hand_denoise", 0.25)
+            # Reference 04-1: hands sample at CFG 1.
+            cur_image = _detailer(cur_image, hsegs, model_ref, clip_ref, pos_ref,
+                                  hand_denoise, 12, cfg=1.0)
+            built += 1
+
+    if not built:
+        return False
+
+    # Rewire consumers of the template FaceDetailers (e.g. SaveImage) to the
+    # final per-character detailer, then drop the templates.
+    for cur, n in graph.items():
+        if not isinstance(n, dict) or (n.get("_meta") or {}).get("sb_detail"):
+            continue
+        for field, v in list((n.get("inputs") or {}).items()):
+            if isinstance(v, list) and len(v) == 2 and v[0] in fd_set:
+                n["inputs"][field] = cur_image
+    for fid in fd_ids:
+        graph.pop(fid, None)
+    return True
+
+
+def apply_param_map(graph: Dict[str, Any], stage: str, p) -> None:
+    """Walk the parameter map for *stage* and inject values from *p* into *graph*.
+
+    *p* can be a Pydantic model (StageParams, EditParams, etc.) or a plain dict.
+    When the user has bound their own workflow to this stage, injection routes
+    through their bindings instead of the built-in node IDs. The `lora_stack`
+    role is special: its value is a list, placed into a literal LoRA-stack
+    node (CR LoRA Stack) instead of a single field.
+    """
+    rec = get_active_binding(stage)
+    mapping = _binding_param_map(rec) if rec else PARAM_MAP.get(stage, {})
+
+    for key, targets in mapping.items():
+        if isinstance(p, dict):
+            val = p.get(key)
+        else:
+            val = getattr(p, key, None)
+        if val is None:
+            continue
+        for nid, section, field in targets:
+            node = graph.get(nid)
+            if not node:
+                continue
+            if section not in node:
+                continue
+            if key == "lora_stack" and isinstance(val, list):
+                fill_lora_stack_node(node, val)
+            else:
+                node[section][field] = val

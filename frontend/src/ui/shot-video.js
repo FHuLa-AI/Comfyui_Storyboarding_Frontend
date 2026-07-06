@@ -2210,4 +2210,8 @@ SB._subscribeResumePreview = function (job) {
         var st = document.getElementById("sviChainStatus");
         if (st && st.isConnected) st.textContent = "Resuming… " + (j.percent || 0) + "%";
     }));
-    offs.push(SB.jobs.on("complete", function (j)
+    offs.push(SB.jobs.on("complete", function (j) { if (j && j.id === job.id) cleanup(); }));
+    offs.push(SB.jobs.on("error", function (j) { if (j && j.id === job.id) cleanup(); }));
+};
+
+

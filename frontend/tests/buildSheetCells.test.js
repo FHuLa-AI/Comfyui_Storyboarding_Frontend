@@ -125,4 +125,33 @@ console.log("charviews (active sheet):");
             charviews: {
                 source: "src.png",
                 views: {
-                    face_front: { url: "FF.png", 
+                    face_front: { url: "FF.png", kind: "charviews" },
+                    face_side:  { url: "FS.png", kind: "refsheet" }, // merged sheet: shown regardless of kind
+                },
+            },
+        },
+    };
+    const cells = SB._buildSheetCells(entity, "charviews");
+
+    assert(cells.length === SB._charViewDefs.length + 1, "one cell per view def plus a source cell (" + cells.length + ")");
+    const src = cell(cells, "_source");
+    assert(!!src && src.isSource === true, "source cell flagged isSource");
+    assert(src.url === "src.png", "source cell url = active sheet source");
+    assert(src.generatable === false, "source cell is not generatable");
+    assert(cells[2].key === "_source", "source/reference cell sits in the bottom-left slot (index 2)");
+    assert(cells[3].key === "full_body", "full body follows the reference (bottom-right)");
+    assert(cell(cells, "face_front").url === "FF.png", "face_front picks up stored view");
+    assert(cell(cells, "face_front").generatable === true, "face_front is generatable");
+    assert(cell(cells, "face_side").url === "FS.png", "merged sheet: view stored under other kind is shown");
+}
+
+// ===========================================================================
+console.log("charviews without source:");
+{
+    const cells = SB._buildSheetCells({ id: "c4", _sheets: { charviews: { source: null, views: {} } } }, "charviews");
+    assert(cell(cells, "_source").url === null, "source cell url null when no reference chosen");
+}
+
+console.log("");
+if (failures) { console.error(failures + " assertion(s) failed"); process.exit(1); }
+console.log("All assertions passed.");

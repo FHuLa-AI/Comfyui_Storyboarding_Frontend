@@ -132,4 +132,60 @@ g = {"96": {"class_type": "SamplerCustomAdvanced",
             "inputs": {"latent_image": ["14", 0]}},
      "14": {"class_type": "EmptyLatentImage", "inputs": {}}}
 eq(build_regional_pass(g, {"base_image": "b.png"}), False,
-   "no CN branches → no-o
+   "no CN branches → no-op (phase 2 needs the structural lock)")
+eq(len(g), 2, "graph untouched (no orphan loader/encode left behind)")
+
+# ═════ Regional step 3: UltimateSDUpscale swap + regional conditioning ═════
+with open(os.path.join(BACKEND_DIR, "..", "workflows", "image_thirdpass.json"),
+          encoding="utf-8") as f:
+    THIRDPASS = json.load(f)
+
+R2 = [{"prompt": "lyra", "mask": "r1.png",
+       "loras": [{"path": "lyra.safetensors", "strength": 1.0}]},
+      {"prompt": "kael", "mask": "r2.png"}]
+
+# no regions → no swap (bundled iterative path kept)
+g = copy.deepcopy(THIRDPASS)
+eq(build_regional_upscale(g, {}), False, "step3: no regions → iterative path kept")
+ok("40" in g, "step3 no-op: IterativeImageUpscale still present")
+
+# regional → USDU swap, inheriting the provider/iterative refs
+g = copy.deepcopy(THIRDPASS)
+eq(build_regional_upscale(g, {"regions": R2}), True, "step3: regional → USDU swap")
+ok("40" not in g, "IterativeImageUpscale removed")
+ok("97" not in g, "PixelKSampleUpscalerProvider removed (orphaned)")
+usd = classes(g, "UltimateSDUpscale")
+eq(len(usd), 1, "one UltimateSDUpscale")
+ui = g[usd[0]]["inputs"]
+eq(ui["image"], ["202", 0], "USDU reads the step-2 image (202)")
+eq(ui["model"], ["37", 0], "USDU model = LoRA'd base (37)")
+eq(ui["positive"], ["105", 0], "USDU positive = the anchor cond (105)")
+eq(ui["negative"], ["102", 0], "USDU negative inherited")
+eq(ui["vae"], ["83", 2], "USDU vae inherited")
+eq(ui["upscale_model"], ["45", 0], "USDU upscale model = Remacri loader")
+eq([ui["upscale_by"], ui["mode_type"], ui["denoise"]], [1.4, "Linear", 0.30],
+   "USDU settings: 1.4x (iterative-path parity) Linear, denoise 0.30")
+eq(ui["batch_size"], 1, "USDU batch_size present (required by current USDU)")
+eq(g["87"]["inputs"]["image"], [usd[0], 0], "final FaceDetailer chains off USDU")
+
+# …then regions + AC wire the upscale resample (guider-less fallback)
+build_regions(g, {"regions": R2, "attention_couple": True}) or None
+eq(build_attention_couple(g, {"regions": R2, "attention_couple": True,
+                              "width": 768, "height": 1360}), True,
+   "step3: AC builds on the guider-less graph")
+acs = classes(g, "AttentionCouple")
+eq(len(acs), 1, "one AC patch on step 3")
+eq(g[usd[0]]["inputs"]["model"], [acs[0], 0], "USDU model patched with AC")
+eq(g["87"]["inputs"]["model"], [acs[0], 0], "final FaceDetailer model patched with AC")
+usd_pos = g[usd[0]]["inputs"]["positive"]
+ok(g[usd_pos[0]]["class_type"] == "ConditioningSetPropertiesAndCombine",
+   "USDU positive = the regional combine chain (base layer on top)")
+ok(no_dangling(g), "step3 regional: no dangling refs")
+
+# ── report ──────────────────────────────────────────────────────────
+if failures:
+    print("FAIL test_regional_pass.py")
+    for f in failures:
+        print("  x " + f)
+    sys.exit(1)
+print(f"PASS test_regional_pass.py — {passed} assertions")

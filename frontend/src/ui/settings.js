@@ -483,4 +483,7 @@ SB.renderSettingsPanel = function () {
         SB.db.remove("bw_assets_" + pid);
         ["styles", "characters", "locations", "actions"].forEach(function (type) {
             SB.db.remove("bw_gallery_" + type);
-        }
+        });
+        alert("All data cleared. Settings preserved.");
+    });
+};

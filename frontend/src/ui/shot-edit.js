@@ -1608,4 +1608,16 @@ SB._runCameraAngle = async function (shotIdx, cameraPrompt, loraStrength, overla
                 },
             });
         });
-    } catch 
+    } catch (err) {
+        console.error("Camera angle edit error:", err);
+        if (statusEl) statusEl.textContent = "Error: " + err.message;
+        if (runBtn) runBtn.disabled = false;
+    }
+};
+
+// A-Pose Reference Generator (characters only)
+// ===========================================================================
+
+// A-Pose Reference Generator (characters only)
+// ===========================================================================
+

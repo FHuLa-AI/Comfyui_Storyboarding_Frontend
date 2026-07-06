@@ -224,4 +224,9 @@ function cutDoc(px) {
 
     // ── report (after the awaits) ────────────────────────────────────
     if (failures.length) {
-      
+        console.error("FAIL builderStage.test.js");
+        failures.forEach(function (f) { console.error("  ✗ " + f); });
+        process.exit(1);
+    }
+    console.log("PASS builderStage.test.js — " + passed + " assertions");
+})();

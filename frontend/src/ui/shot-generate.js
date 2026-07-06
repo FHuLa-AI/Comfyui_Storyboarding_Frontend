@@ -348,4 +348,322 @@ SB.runRegionalPass = async function (shotIdx, overlay) {
             actions: shot.actionId,
         },
         ancestorHints: {
-            characters: sho
+            characters: shot.characterAncestors,
+            actions: shot.actionAncestors,
+            locations: shot.locationAncestors,
+        },
+        extraPrompt: SB.compositionBuilder
+            ? SB.compositionBuilder.segmentPrompt(shot) : "",
+    });
+    if (!result) return;
+    if (result.acUnsupportedArch) {
+        SB.toast("Attention Couple runs on illustrious only — this " +
+            result.acUnsupportedArch + " shot used masked prompting (characters may blend).");
+    }
+
+    var params = result.params;
+    params.base_image = baseUrl;
+    SB._attachShotRegionParams(shot, result, params);
+    // POSE: the stage skeleton composite (user-authored ground truth) — the
+    // backend does NOT extract pose from the base (DWPose fails on dark /
+    // stylized renders). DEPTH comes from the base server-side.
+    if (shot.composition && shot.composition.poseComposite) {
+        params.pose_image = shot.composition.poseComposite;
+    }
+    // User strengths/windows still win over the builder's reference defaults.
+    if (shot.controlStrength) {
+        if (shot.controlStrength.pose != null) params.pose_strength = shot.controlStrength.pose;
+        if (shot.controlStrength.depth != null) params.depth_strength = shot.controlStrength.depth;
+    }
+    // Regional pass reuses the shot's seed lineage: fresh seed each run.
+    params.seed = SB._randomSeed();
+
+    try {
+        var res = await fetch(apiBase + "/api/queue", {
+            method: "POST",
+            headers: SB.comfyHeaders(),
+            body: JSON.stringify({ stage: "image_first", params: params }),
+        });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
+        if (params.attention_couple && !data.attention_couple_built) {
+            SB.toast("Attention Couple didn't engage — characters may bleed together. " +
+                "Check A8R8_ComfyUI_nodes is installed and the backend was restarted.");
+        }
+        var promptId = data.prompt_id;
+        var latentPrefix = data.latent_prefix || null;
+
+        // Keep the shot-detail overlay OPEN with the standard progress veil
+        // (like refine) — the pass is fully job-tracked, so navigating away,
+        // reordering shots, or refreshing never loses it (meta.shotId +
+        // meta._regional drive the restored save in jobs._applyRestoredResult).
+        var previewOvl = overlay ? overlay.querySelector("#shotPreviewOverlay") : null;
+        var previewLbl = overlay ? overlay.querySelector("#shotPreviewLabel") : null;
+        if (previewOvl) previewOvl.style.display = "flex";
+        if (previewLbl) previewLbl.textContent = "Regional pass…";
+
+        function _resolveShot() {
+            var cur = SB.state.storyboardShots.find(function (s) {
+                return s && s.id === shotId;
+            }) || SB.state.storyboardShots[shotIdx] || null;
+            return cur;
+        }
+        function _refreshDetail(cur) {
+            if (overlay && overlay.isConnected) {
+                var idx = SB.state.storyboardShots.indexOf(cur);
+                overlay.remove();
+                if (idx >= 0 && SB._showShotDetail) SB._showShotDetail(idx);
+            }
+        }
+
+        SB._startGenTracking("Regional pass", { source: "shot", shotIdx: shotIdx });
+        SB.jobs.start({
+            type: "image",
+            shotIdx: shotIdx,
+            comfyUrl: comfy,
+            clientId: data.client_id,
+            promptId: promptId,
+            meta: { renderMode: shot.renderMode || "scene", latentPrefix: latentPrefix,
+                    shotId: shotId, _regional: true },
+            onProgress: function (job, info) {
+                try {
+                    if (previewLbl && previewLbl.isConnected) {
+                        previewLbl.textContent = "Regional pass — step " +
+                            info.step + "/" + info.totalSteps;
+                    }
+                } catch (e) {}
+            },
+            onPreview: function (job, pvData) {
+                if (!pvData || !pvData.url) return;
+                try {
+                    var img = overlay ? overlay.querySelector("#shotPreviewImg") : null;
+                    if (img && img.isConnected) {
+                        img.src = pvData.url;
+                        img.style.display = "";
+                    }
+                } catch (e) {}
+            },
+            onComplete: function (job, jr) {
+                SB._endGenTracking();
+                var outs = jr.outputs || [];
+                var cur = _resolveShot();
+                if (cur && outs.length) {
+                    cur.params = Object.assign({}, params, {
+                        _latent_prefix: latentPrefix,
+                        _step1_prompt_id: promptId,
+                    });
+                    if (jr.seed != null) cur.params.seed = jr.seed;
+                    SB._ensureMedia(cur);
+                    cur.media["1"] = { imageUrl: outs[0], videoUrl: null, edits: [] };
+                    cur._viewStep = 1;
+                    cur._regionalDone = true;
+                    SB.assets.add({
+                        url: outs[0], type: "image",
+                        shotIdx: SB.state.storyboardShots.indexOf(cur),
+                        renderMode: cur.renderMode || "scene",
+                        sourceEntity: result.meta,
+                        params: cur.params,
+                        sceneLabel: cur.sceneLabel || null,
+                        expression: cur.expression || null,
+                    });
+                    SB.saveStoryboardShots(SB.state.storyboardShots);
+                }
+                SB.renderStoryboardPreview();
+                if (cur) _refreshDetail(cur);
+            },
+            onError: function (job) {
+                SB._endGenTracking();
+                alert("Regional pass failed: " + (job.error || "unknown error"));
+                SB.renderStoryboardPreview();
+                var cur = _resolveShot();
+                if (cur) _refreshDetail(cur);
+            },
+        });
+    } catch (err) {
+        console.error("Regional pass error:", err);
+        alert("Error running regional pass: " + err.message);
+    }
+};
+
+// ---- Mask-debug preview: the EXACT refine/identity masks, rendered ----
+// Queues build_mask_debug on the backend (no sampling) and shows the returned
+// mask images in a grid overlay. Job-tracked like everything else.
+SB._previewRefineMasks = async function (shotIdx, onDone) {
+    var comfy = SB.getComfyUrl();
+    var apiBase = SB.getApiBaseUrl();
+    var shot = SB.state.storyboardShots[shotIdx];
+    if (!shot || !apiBase || !comfy) { if (onDone) onDone(); return; }
+    var img = SB._currentStepImage ? SB._currentStepImage(shot)
+        : (shot.media && shot.media["1"] && shot.media["1"].imageUrl);
+    var detRegions = (shot.params && shot.params.detail_regions) || null;
+    if (!detRegions || !detRegions.length || !img) {
+        alert("Generate the shot first — mask preview needs the image + the identity regions.");
+        if (onDone) onDone();
+        return;
+    }
+    try {
+        var res = await fetch(apiBase + "/api/refine/preview_masks", {
+            method: "POST",
+            headers: SB.comfyHeaders(),
+            body: JSON.stringify({ params: {
+                detail_regions: detRegions,
+                input_image: img,
+            } }),
+        });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
+        SB.jobs.start({
+            type: "preprocess",
+            shotIdx: shotIdx,
+            comfyUrl: comfy,
+            clientId: data.client_id,
+            promptId: data.prompt_id,
+            meta: { shotId: shot.id, _maskDebug: true, _genLabel: "Mask preview" },
+            onComplete: function (job, jr) {
+                if (onDone) onDone();
+                var outs = jr.outputs || [];
+                if (!outs.length) { alert("Mask preview produced no images."); return; }
+                SB._showMaskDebugGrid(outs, shot);
+            },
+            onError: function (job) {
+                if (onDone) onDone();
+                alert("Mask preview failed: " + (job.error || "unknown error"));
+            },
+        });
+    } catch (err) {
+        if (onDone) onDone();
+        alert("Mask preview error: " + err.message);
+    }
+};
+
+// Grid overlay for the mask-debug images. Labels parsed from the
+// SB_maskdbg/<n>_<kind> filename the backend saves with.
+SB._showMaskDebugGrid = function (urls, shot) {
+    var esc = SB.escapeHtml;
+    var old = document.getElementById("sbMaskDebugOverlay");
+    if (old) old.remove();
+    var chars = SB.loadEntities("characters") || [];
+    function label(u, i) {
+        var m = /(\d+)_(identity|face)/.exec(u || "");
+        if (!m) return "mask " + (i + 1);
+        var idx = parseInt(m[1], 10) - 1;
+        var rg = shot.regions && shot.regions[idx];
+        var c = rg && chars.find(function (e) { return e.id === rg.characterId; });
+        return (c ? c.tag : "char " + m[1]) + " — " + (m[2] === "identity" ? "identity box" : "face gate");
+    }
+    var ovl = document.createElement("div");
+    ovl.id = "sbMaskDebugOverlay";
+    ovl.style.cssText = "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.85);" +
+        "display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;";
+    ovl.innerHTML =
+        '<div style="color:#c9b6ff;font-weight:800;">Refine masks — white = the refiner may edit' +
+        ' <button type="button" id="sbMaskDbgClose" class="btn btn-ghost btn-small" style="margin-left:10px;">close</button></div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:center;overflow:auto;max-height:80vh;">' +
+        urls.map(function (u, i) {
+            return '<figure style="margin:0;text-align:center;">' +
+                '<img src="' + esc(SB.resolveImageUrl(u)) + '" style="max-height:44vh;max-width:26vw;border:1px solid rgba(167,139,250,.5);border-radius:8px;" />' +
+                '<figcaption style="color:#ddd;font-size:.72rem;margin-top:4px;">' + esc(label(u, i)) + '</figcaption></figure>';
+        }).join("") +
+        '</div>';
+    document.body.appendChild(ovl);
+    ovl.querySelector("#sbMaskDbgClose").addEventListener("click", function () { ovl.remove(); });
+    ovl.addEventListener("click", function (e) { if (e.target === ovl) ovl.remove(); });
+};
+
+// ---- Random seed helper ----
+SB._randomSeed = function () {
+    // rgthree Seed nodes cap at 2^50 (1125899906842624)
+    return Math.floor(Math.random() * 1125899906842624);
+};
+
+// ---- Refine a shot image (step 2/3) ----
+
+SB._refineShotImage = async function (shotIdx, targetStep, overlay) {
+    var shot = SB.state.storyboardShots[shotIdx];
+    if (!shot || !shot.params) {
+        alert("This shot doesn't have stored generation params.");
+        return;
+    }
+
+    // Disable action buttons
+    overlay.querySelectorAll(".shot-detail-actions button").forEach(function (b) { b.disabled = true; });
+
+    SB._ensureMedia(shot);
+
+    // Build a legacy-format steps object for _runRefinement compatibility
+    var legacySteps = {};
+    var media = shot.media;
+    if (media["2"] && media["2"].imageUrl) legacySteps["2"] = [media["2"].imageUrl];
+    if (media["3"] && media["3"].imageUrl) legacySteps["3"] = [media["3"].imageUrl];
+
+    var previewOvl = overlay.querySelector("#shotPreviewOverlay");
+    var previewImg = overlay.querySelector("#shotPreviewImg");
+    var previewLbl = overlay.querySelector("#shotPreviewLabel");
+
+    SB._startGenTracking("Refine step " + targetStep, { source: "shot", shotIdx: shotIdx });
+
+    try {
+        var refResult = await SB._runRefinement({
+            targetStep: targetStep,
+            params: shot.params,
+            steps: legacySteps,
+            shotIdx: shotIdx,   // so a refresh mid-refine resume-saves to the right step
+            step2PromptId: shot._step2PromptId || null,
+            onProgress: function (stepLabel, pct) {
+                try {
+                    if (previewOvl && previewOvl.isConnected) previewOvl.style.display = "";
+                    if (previewLbl && previewLbl.isConnected) previewLbl.textContent = stepLabel + " — " + pct + "%";
+                } catch (e) {}
+            },
+            onPreview: function (stepLabel, url) {
+                try {
+                    if (previewOvl && previewOvl.isConnected) previewOvl.style.display = "";
+                    if (previewImg && previewImg.isConnected) previewImg.src = url;
+                } catch (e) {}
+            },
+            onStepComplete: function (stepNum, outs) {
+                var currentShot = SB.state.storyboardShots[shotIdx];
+                if (currentShot && outs && outs.length) {
+                    // Write to new media map structure
+                    var stepEntry = SB._mediaStep(currentShot, stepNum);
+                    stepEntry.imageUrl = outs[0];
+                }
+            },
+        });
+
+        // Persist step2 prompt ID for future step 3 calls
+        if (refResult.step2PromptId) shot._step2PromptId = refResult.step2PromptId;
+
+        SB._endGenTracking();
+        SB.saveStoryboardShots(SB.state.storyboardShots);
+
+        // Sync refined step(s) to the asset registry so the gallery sees them
+        var stepEntry = shot.media && shot.media[String(targetStep)];
+        if (stepEntry && stepEntry.imageUrl && shot.params) {
+            SB.assets.add({
+                url: stepEntry.imageUrl,
+                type: "image",
+                shotIdx: shotIdx,
+                sourceEntity: shot._meta || null,
+                params: Object.assign({}, shot.params, {
+                    _step: targetStep,
+                    _step1_prompt_id: shot.params._step1_prompt_id || null,
+                }),
+                sceneLabel: shot.sceneLabel || null,
+                expression: shot.expression || null,
+            });
+        }
+
+        shot._viewStep = targetStep;
+        overlay.remove();
+        SB._showShotDetail(shotIdx);
+
+    } catch (err) {
+        console.error("Shot refinement error:", err);
+        SB._endGenTracking();
+        alert("Refinement error: " + err.message);
+        overlay.querySelectorAll(".shot-detail-actions button").forEach(function (b) { b.disabled = false; });
+    }
+};
+
+
