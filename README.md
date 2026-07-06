@@ -1,6 +1,6 @@
 # SB Studio (StoryBoard)
 # EARLY WIP EXPECT ANYTHING TO CHANGE/BREAK
-A local-first studio for building AI-generated visual stories. Define reusable **entities** (styles, characters, locations, actions), develop characters with A-Poses, reference sheets, multi-view contact sheets and animated **showcase videos**, then compose everything into **storyboard shots** — including multi-character shots staged on a visual canvas with regional prompting and per-actor structural control — with multi-step image refinement, video generation, image editing, and Ren'Py visual-novel export — all driven by [ComfyUI](https://github.com/comfyanonymous/ComfyUI).
+A local-first studio for building AI-generated visual stories. Define reusable **entities** (styles, characters, locations, actions), develop characters with A-Poses, reference sheets, multi-view contact sheets and animated **showcase videos**, then compose everything into **storyboard shots** with multi-step image refinement, video generation, image editing, and Ren'Py visual-novel export — all driven by [ComfyUI](https://github.com/comfyanonymous/ComfyUI).
 
 ---
 
@@ -43,7 +43,7 @@ A character opens into a three-tab panel: **Showcase · Ref Sheet · Training**.
 - **Ren'Py export** — emit a `.rpy` script with assets organized into backgrounds / character sprites / CG scenes.
 
 ### Platform
-- **Real-time preview** — a backend-proxied ComfyUI WebSocket streams progress and preview frames; animated previews loop; jobs survive navigation and page reloads (universal resume).
+- **Real-time preview** — a backend-proxied ComfyUI WebSocket streams progress and preview frames; animated previews loop.
 - **Unified asset registry** — all generated media tracked in one project-scoped registry with Ren'Py-aware metadata.
 - **Local-first storage** — everything persists in the browser via `SB.db` (IndexedDB), no account or cloud.
 
