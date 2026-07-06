@@ -19,13 +19,30 @@ async def api_health():
 
 @router.get("/api/system-ping")
 async def api_system_ping(request: Request):
+    """Health-check against ComfyUI.
+
+    Uses /system_stats — the endpoint ComfyUI actually serves. (This route
+    previously hit /system, which doesn't exist, so the ping ALWAYS failed
+    with 502 even when ComfyUI was fine.)
+    """
     comfyui_url = comfyui_from_header(request)
 
     async with httpx.AsyncClient() as client:
         try:
-            r = await client.get(f"{comfyui_url}/system", timeout=10)
+            r = await client.get(f"{comfyui_url}/system_stats", timeout=10)
             r.raise_for_status()
-            return r.json()
+            stats = r.json()
+            system = stats.get("system", {})
+            devices = stats.get("devices", [])
+            dev = devices[0] if devices else {}
+            return {
+                "ok": True,
+                "comfyui_version": system.get("comfyui_version"),
+                "os": system.get("os"),
+                "device": dev.get("name"),
+                "vram_total": dev.get("vram_total"),
+                "vram_free": dev.get("vram_free"),
+            }
         except httpx.HTTPError as e:
             return JSONResponse({"error": f"HTTP error talking to ComfyUI: {e}"}, status_code=502)
         except Exception as e:

@@ -1,0 +1,44 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "_meta": { "title": "Source image" },
+    "inputs": { "image": "example.png", "upload": "image" }
+  },
+  "2": {
+    "class_type": "CheckpointLoaderSimple",
+    "_meta": { "title": "SAM 3.1 checkpoint" },
+    "inputs": { "ckpt_name": "sam3.1_multiplex_fp16.safetensors" }
+  },
+  "3": {
+    "class_type": "CLIPTextEncode",
+    "_meta": { "title": "Concept prompt (what to find, e.g. person)" },
+    "inputs": { "clip": ["2", 1], "text": "person" }
+  },
+  "4": {
+    "class_type": "SAM3_Detect",
+    "_meta": { "title": "SAM3 detect (points injected when provided)" },
+    "inputs": {
+      "model": ["2", 0],
+      "image": ["1", 0],
+      "conditioning": ["3", 0],
+      "threshold": 0.5,
+      "refine_iterations": 2,
+      "individual_masks": true
+    }
+  },
+  "6": {
+    "class_type": "InvertMask",
+    "_meta": { "title": "Invert (JoinImageWithAlpha treats mask as a hole)" },
+    "inputs": { "mask": ["4", 0] }
+  },
+  "5": {
+    "class_type": "JoinImageWithAlpha",
+    "_meta": { "title": "Cutouts (RGBA, one per instance)" },
+    "inputs": { "image": ["1", 0], "alpha": ["6", 0] }
+  },
+  "9": {
+    "class_type": "SaveImage",
+    "_meta": { "title": "Cutouts output" },
+    "inputs": { "filename_prefix": "SB_sam3", "images": ["5", 0] }
+  }
+}

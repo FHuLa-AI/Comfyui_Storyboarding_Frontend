@@ -1,0 +1,21 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "_meta": { "title": "Reference image" },
+    "inputs": { "image": "example.png", "upload": "image" }
+  },
+  "2": {
+    "class_type": "DepthAnythingV2Preprocessor",
+    "_meta": { "title": "Depth Anything V2" },
+    "inputs": {
+      "ckpt_name": "depth_anything_v2_vitl.pth",
+      "resolution": 1024,
+      "image": ["1", 0]
+    }
+  },
+  "9": {
+    "class_type": "SaveImage",
+    "_meta": { "title": "Depth map output" },
+    "inputs": { "filename_prefix": "SB_depth", "images": ["2", 0] }
+  }
+}

@@ -89,10 +89,7 @@
   },
   "29": {
     "inputs": {
-      "text": [
-        "93",
-        1
-      ],
+      "text": "",
       "clip": [
         "37",
         1
@@ -100,7 +97,7 @@
     },
     "class_type": "CLIPTextEncode",
     "_meta": {
-      "title": "Positive Prompt"
+      "title": "Positive Prompt (resolved_prompt)"
     }
   },
   "35": {
@@ -129,8 +126,8 @@
         0
       ],
       "lora_stack": [
-        "93",
-        3
+        "90",
+        0
       ]
     },
     "class_type": "CR Apply LoRA Stack",
@@ -138,16 +135,15 @@
       "title": "CR Apply LoRA Stack"
     }
   },
-  "73": {
+  "90": {
     "inputs": {
-      "anything": [
-        "82",
-        0
-      ]
+      "switch_1": "Off", "lora_name_1": "None", "model_weight_1": 1.0, "clip_weight_1": 1.0,
+      "switch_2": "Off", "lora_name_2": "None", "model_weight_2": 1.0, "clip_weight_2": 1.0,
+      "switch_3": "Off", "lora_name_3": "None", "model_weight_3": 1.0, "clip_weight_3": 1.0
     },
-    "class_type": "easy cleanGpuUsed",
+    "class_type": "CR LoRA Stack",
     "_meta": {
-      "title": "Clean VRAM Used"
+      "title": "LoRA Stack (filled from lora_stack param)"
     }
   },
   "82": {
@@ -189,30 +185,6 @@
       "title": "Load VAE"
     }
   },
-  "93": {
-    "inputs": {
-      "path": "",
-      "mapping": [
-        "108",
-        0
-      ],
-      "image_lora_mapping": "",
-      "lora_mapping": "",
-      "seed": [
-        "73",
-        0
-      ],
-      "tag_delim": "/",
-      "text_delim": ",",
-      "video_delim": ",",
-      "weighting_mode": "uniform",
-      "weight_scale": 1
-    },
-    "class_type": "BranchingWildcardNode",
-    "_meta": {
-      "title": "Branching Wildcard"
-    }
-  },
   "96": {
     "inputs": {
       "noise": [
@@ -249,15 +221,6 @@
     "class_type": "SeargeIntegerPair",
     "_meta": {
       "title": "WIDTH/HEIGHT"
-    }
-  },
-  "108": {
-    "inputs": {
-      "text": ""
-    },
-    "class_type": "Text Multiline",
-    "_meta": {
-      "title": "Text Multiline"
     }
   },
   "110": {

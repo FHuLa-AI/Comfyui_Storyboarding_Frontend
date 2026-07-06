@@ -49,12 +49,12 @@
         0
       ],
       "positive": [
-        "105",
+        "242",
         0
       ],
       "negative": [
-        "102",
-        0
+        "242",
+        1
       ]
     },
     "class_type": "CFGGuider",
@@ -128,10 +128,7 @@
   },
   "29": {
     "inputs": {
-      "text": [
-        "93",
-        1
-      ],
+      "text": "",
       "token_normalization": "length+mean",
       "weight_interpretation": "comfy",
       "clip": [
@@ -141,7 +138,7 @@
     },
     "class_type": "BNK_CLIPTextEncodeAdvanced",
     "_meta": {
-      "title": "Positive to"
+      "title": "Positive to (resolved_prompt)"
     }
   },
   "30": {
@@ -198,8 +195,8 @@
         0
       ],
       "lora_stack": [
-        "93",
-        3
+        "90",
+        0
       ]
     },
     "class_type": "CR Apply LoRA Stack",
@@ -207,16 +204,15 @@
       "title": "\ud83d\udc8a CR Apply LoRA Stack"
     }
   },
-  "73": {
+  "90": {
     "inputs": {
-      "anything": [
-        "82",
-        0
-      ]
+      "switch_1": "Off", "lora_name_1": "None", "model_weight_1": 1.0, "clip_weight_1": 1.0,
+      "switch_2": "Off", "lora_name_2": "None", "model_weight_2": 1.0, "clip_weight_2": 1.0,
+      "switch_3": "Off", "lora_name_3": "None", "model_weight_3": 1.0, "clip_weight_3": 1.0
     },
-    "class_type": "easy cleanGpuUsed",
+    "class_type": "CR LoRA Stack",
     "_meta": {
-      "title": "Clean VRAM Used"
+      "title": "LoRA Stack (filled from lora_stack param)"
     }
   },
   "82": {
@@ -235,30 +231,6 @@
     "class_type": "CheckpointLoaderSimple",
     "_meta": {
       "title": "Load Checkpoint"
-    }
-  },
-  "93": {
-    "inputs": {
-      "path": "",
-      "mapping": [
-        "108",
-        0
-      ],
-      "image_lora_mapping": "",
-      "lora_mapping": "",
-      "seed": [
-        "73",
-        0
-      ],
-      "tag_delim": "/",
-      "text_delim": ",",
-      "video_delim": ",",
-      "weighting_mode": "uniform",
-      "weight_scale": 1
-    },
-    "class_type": "BranchingWildcardNode",
-    "_meta": {
-      "title": "Branching Wildcard"
     }
   },
   "96": {
@@ -333,15 +305,6 @@
       "title": "ConditioningAverage"
     }
   },
-  "108": {
-    "inputs": {
-      "text": ""
-    },
-    "class_type": "Text Multiline",
-    "_meta": {
-      "title": "Text Multiline"
-    }
-  },
   "110": {
     "inputs": {
       "filename_prefix": "char/1st/char_2025-12-04",
@@ -378,6 +341,176 @@
     "class_type": "SaveLatent",
     "_meta": {
       "title": "Save Latent (for refinement)"
+    }
+  },
+  "210": {
+    "inputs": {
+      "control_net_name": "SDXL\\controlnet-union-sdxl-1.0\\iffusion_pytorch_model_promax.safetensors"
+    },
+    "class_type": "ControlNetLoader",
+    "_meta": {
+      "title": "Union ControlNet SDXL ProMax (depth+canny) — VERIFY filename vs dropdown"
+    }
+  },
+  "220": {
+    "inputs": {
+      "image": "example.png",
+      "upload": "image"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Depth map (control) — bound via depth_image"
+    }
+  },
+  "221": {
+    "inputs": {
+      "type": "depth",
+      "control_net": [
+        "210",
+        0
+      ]
+    },
+    "class_type": "SetUnionControlNetType",
+    "_meta": {
+      "title": "Union type: depth"
+    }
+  },
+  "222": {
+    "inputs": {
+      "strength": 0.35,
+      "start_percent": 0.0,
+      "end_percent": 0.5,
+      "positive": [
+        "105",
+        0
+      ],
+      "negative": [
+        "102",
+        0
+      ],
+      "control_net": [
+        "221",
+        0
+      ],
+      "image": [
+        "220",
+        0
+      ],
+      "vae": [
+        "83",
+        2
+      ]
+    },
+    "class_type": "ControlNetApplyAdvanced",
+    "_meta": {
+      "title": "Apply depth control",
+      "sb_control": "depth"
+    }
+  },
+  "230": {
+    "inputs": {
+      "image": "example.png",
+      "upload": "image"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Pose map (control) — bound via pose_image"
+    }
+  },
+  "231": {
+    "inputs": {
+      "control_net_name": "illustriousXL_v10_OPENPOSE.safetensors"
+    },
+    "class_type": "ControlNetLoader",
+    "_meta": {
+      "title": "Dedicated OpenPose CN — union openpose is weak on illustrious"
+    }
+  },
+  "232": {
+    "inputs": {
+      "strength": 1.0,
+      "start_percent": 0.0,
+      "end_percent": 1.0,
+      "positive": [
+        "222",
+        0
+      ],
+      "negative": [
+        "222",
+        1
+      ],
+      "control_net": [
+        "231",
+        0
+      ],
+      "image": [
+        "230",
+        0
+      ],
+      "vae": [
+        "83",
+        2
+      ]
+    },
+    "class_type": "ControlNetApplyAdvanced",
+    "_meta": {
+      "title": "Apply pose control",
+      "sb_control": "pose"
+    }
+  },
+  "240": {
+    "inputs": {
+      "image": "example.png",
+      "upload": "image"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Canny map (control) — bound via canny_image"
+    }
+  },
+  "241": {
+    "inputs": {
+      "type": "canny/lineart/anime_lineart/mlsd",
+      "control_net": [
+        "210",
+        0
+      ]
+    },
+    "class_type": "SetUnionControlNetType",
+    "_meta": {
+      "title": "Union type: canny"
+    }
+  },
+  "242": {
+    "inputs": {
+      "strength": 0.9,
+      "start_percent": 0.0,
+      "end_percent": 0.85,
+      "positive": [
+        "232",
+        0
+      ],
+      "negative": [
+        "232",
+        1
+      ],
+      "control_net": [
+        "241",
+        0
+      ],
+      "image": [
+        "240",
+        0
+      ],
+      "vae": [
+        "83",
+        2
+      ]
+    },
+    "class_type": "ControlNetApplyAdvanced",
+    "_meta": {
+      "title": "Apply canny control",
+      "sb_control": "canny"
     }
   }
 }

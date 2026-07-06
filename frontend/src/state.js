@@ -154,6 +154,30 @@ SB.saveStoryboardShots = function (shots) {
     SB._safeSave("bw_shots_" + pid, JSON.stringify(shots));
 };
 
+// ---- Composition draft (per-project, in-progress shot) ----
+// The visual composition builder keeps an in-progress shot as a durable draft
+// so an accidental close OR a page refresh doesn't lose it. Stored the same way
+// as shots (SB.db / IndexedDB, project-scoped) — no size cap, survives reloads.
+
+SB.loadCompositionDraft = function () {
+    var pid = SB.getActiveProjectId();
+    if (!pid) return null;
+    try { return JSON.parse(SB.db.get("bw_compdraft_" + pid)) || null; }
+    catch (e) { return null; }
+};
+
+SB.saveCompositionDraft = function (draft) {
+    var pid = SB.getActiveProjectId();
+    if (!pid) return;
+    if (draft == null) { SB.db.remove("bw_compdraft_" + pid); return; }
+    SB._safeSave("bw_compdraft_" + pid, JSON.stringify(draft));
+};
+
+SB.clearCompositionDraft = function () {
+    var pid = SB.getActiveProjectId();
+    if (pid) SB.db.remove("bw_compdraft_" + pid);
+};
+
 // ---- Scene entity rosters (per-project) ----
 // Each scene has a roster of imported entity IDs per type:
 // { "classroom_day": { styles: ["id1"], characters: ["id2"], locations: [], actions: [] }, ... }
@@ -204,6 +228,33 @@ SB.removeEntityFromScene = function (sceneLabel, type, entityId) {
     var idx = list.indexOf(entityId);
     if (idx >= 0) list.splice(idx, 1);
     rosters[sceneLabel][type] = list;
+    SB.saveSceneRosters(rosters);
+};
+
+/**
+ * Per-scene style — every shot in a scene inherits ONE style, chosen in the
+ * scene section of the side panel (the composition builder no longer asks).
+ * Stored on the scene roster as `styleId`; older rosters without it fall
+ * back to their first imported style.
+ */
+SB.getSceneStyle = function (sceneLabel) {
+    var roster = SB.getSceneRoster(sceneLabel);
+    if (!roster) return null;
+    if (roster.styleId) return roster.styleId;
+    return (roster.styles && roster.styles[0]) || null;
+};
+
+SB.setSceneStyle = function (sceneLabel, styleId) {
+    if (!sceneLabel) return;
+    var rosters = SB.loadSceneRosters();
+    var roster = rosters[sceneLabel] ||
+        { styles: [], characters: [], locations: [], actions: [] };
+    roster.styleId = styleId || null;
+    // Keep the imported list consistent so the scene picker shows the pick.
+    if (styleId && (roster.styles || []).indexOf(styleId) < 0) {
+        roster.styles = (roster.styles || []).concat([styleId]);
+    }
+    rosters[sceneLabel] = roster;
     SB.saveSceneRosters(rosters);
 };
 
@@ -344,6 +395,13 @@ SB._initState = function () {
     // Migrate entities to per-arch render-profile structure (idempotent)
     SB._migrateEntitiesToArchProfiles();
 
+    // Runtime-state bootstrap — split into its own function (2026-07-04) so
+    // the settings API below is defined at LOAD time. It used to sit
+    // accidentally inside this function's body (the missing `};` here), which
+    // made SETTINGS_DEFAULTS/loadSettings exist only after boot.
+    SB._initRuntimeState();
+};  // end SB._initState
+
 // ---- Settings persistence ----
 
 SB.SETTINGS_DEFAULTS = {
@@ -379,20 +437,10 @@ SB.SETTINGS_DEFAULTS = {
     // built-in node-6 prompt.
     ltxSystemPrompt: "",
 
-    // Workflow node IDs (advanced)
-    nodeSeed:            "82",
-    nodeWidth:           "99",
-    nodeHeight:          "99",
-    nodeMappingText:     "108",
-    nodeBranchingWild:   "93",
-    nodeCheckpoint:      "83",
-    nodeSaveLatent:      "200",
-    nodeLoadLatent:      "201",
-    nodeLoadImageStep3:  "202",
-    nodeSaveImageStep1:  "110",
-    nodeSaveImageStep2:  "109",
-    nodeSaveImageStep3:  "79",
-    nodeVideoOutput:     "10",
+    // Legacy image-workflow node-ID settings retired 2026-07-04 (BW
+    // retirement): bundled node IDs live in backend/app/param_maps.py.
+    // Only the edit OUTPUT node IDs below survive (shot-edit.js reads them
+    // to pick outputs from ComfyUI history).
 
     // Edit defaults (inpainting & instruct)
     editSeed:           -1,
@@ -481,6 +529,9 @@ SB.getSetting = function (key) {
     return s[key] !== undefined ? s[key] : SB.SETTINGS_DEFAULTS[key];
 };
 
+// ---- Runtime state bootstrap (second half of SB._initState) ----
+
+SB._initRuntimeState = function () {
     // Initialize runtime state from persisted data
     SB.state = {
         activeFeature: (function () {
@@ -519,7 +570,7 @@ SB.getSetting = function (key) {
             return true;
         }
     });
-};  // end SB._initState
+};  // end SB._initRuntimeState
 
 // Per-entity step results (in-memory only)
 SB.lastStepOutputs  = {};
@@ -535,6 +586,30 @@ SB.entityKey = function (type, id) { return `${type}:${id}`; };
 SB._ensureMedia = function (shot) {
     if (!shot.media) shot.media = {};
     return shot.media;
+};
+
+/**
+ * Resolve a shot by STABLE ID with an index fallback. Job-tracking invariant
+ * (GLOBAL_INSTRUCTIONS): async completion handlers must never re-dereference
+ * `storyboardShots[idx]` — the storyboard can be reordered while a job runs,
+ * so the recorded index may point at a different shot by completion time.
+ * Pass the id captured at job START; the index only serves legacy records.
+ */
+SB.shotById = function (shotId, fallbackIdx) {
+    var shots = (SB.state && SB.state.storyboardShots) || [];
+    var byId = shotId ? shots.find(function (s) { return s && s.id === shotId; }) : null;
+    if (byId) return byId;
+    return (fallbackIdx != null && fallbackIdx >= 0) ? (shots[fallbackIdx] || null) : null;
+};
+
+/**
+ * The shot's CURRENT index (same invariant as shotById): completion handlers
+ * that must pass an index onward recompute it from the captured shot object,
+ * falling back to the recorded index for exotic cases (list replaced).
+ */
+SB._effShotIdx = function (shot, fallbackIdx) {
+    var i = ((SB.state && SB.state.storyboardShots) || []).indexOf(shot);
+    return i >= 0 ? i : fallbackIdx;
 };
 
 /**
@@ -855,6 +930,7 @@ SB.ARCH_LABELS = {
     flux:        "Flux",
     anima:       "Anima",
     "z-image":   "Z-Image",
+    krea2:       "Krea 2",
 };
 
 // ---- Per-arch generation settings ----
@@ -879,6 +955,9 @@ SB.ARCH_SETTING_DEFAULTS = {
     flux:        { checkpoint: "", width: 896, height: 1152, steps: 20, cfg: 3.5, sampler: "euler",    negative: "" },
     anima:       { checkpoint: "", width: 896, height: 1152, steps: 30, cfg: 4.5, sampler: "euler",    negative: "" },
     "z-image":   { checkpoint: "", width: 896, height: 1152, steps: 8,  cfg: 1,   sampler: "euler",    negative: "" },
+    // Krea 2 Turbo: 12-step distilled, CFG 1.0, euler/beta. Supports 1K–2K;
+    // base stays ~1MP portrait like the others (orientation swaps the axes).
+    krea2:       { checkpoint: "", width: 896, height: 1152, steps: 12, cfg: 1,   sampler: "euler",    negative: "" },
 };
 
 // System prompts that tell the LLM which dialect to draft in, per arch. Used by
@@ -889,6 +968,7 @@ SB.ARCH_DRAFT_PROMPTS = {
     flux: "You write image-generation prompts for a Flux text-to-image model, which prefers natural language. Rewrite the given description as a single vivid, coherent natural-language prompt (one short paragraph). Output ONLY the prompt text — no tags, no preamble, no quotes.",
     anima: "You write image-generation prompts for the Anima (Lumina2) model, which works best with a HYBRID of natural language AND booru tags. Begin with one concise natural-language sentence describing the subject, then append a comma-separated list of descriptive booru-style tags. Output ONLY the prompt (sentence followed by tags) — no preamble, no quotes.",
     "z-image": "You write image-generation prompts for the Z-Image model, which prefers rich natural language. Rewrite the given description as a detailed, coherent natural-language prompt. Output ONLY the prompt text — no tags, no preamble, no quotes.",
+    krea2: "You write image-generation prompts for the Krea 2 model, which excels at rich natural language with strong aesthetic and stylistic direction. Rewrite the given description as a vivid, coherent natural-language prompt, including lighting, mood, and composition cues. Output ONLY the prompt text — no tags, no preamble, no quotes.",
 };
 
 SB._archSettingKey = function (arch, field) { return "arch_" + arch + "_" + field; };
@@ -1076,33 +1156,4 @@ SB._syncFlatFromDefaultProfile = function (entity) {
     entity.imageLoras = (Array.isArray(def.imageLoras) ? def.imageLoras : []).map(SB._normalizeImageLora);
 };
 
-/** List the distinct base-model archs an entity has render profiles for. */
-SB.entityProfileArchs = function (entity) {
-    var out = [], seen = {};
-    var profiles = (entity && Array.isArray(entity.profiles)) ? entity.profiles : [];
-    profiles.forEach(function (p) {
-        if (p && p.arch && !seen[p.arch]) { seen[p.arch] = true; out.push(p.arch); }
-    });
-    return out;
-};
-
-/** True if the entity has a render profile for `arch`. */
-SB.entityReadyForArch = function (entity, arch) {
-    return SB.entityProfileArchs(entity).indexOf(arch) >= 0;
-};
-
-/**
- * The entity's primary base-model arch: its default profile's arch, else the
- * first profile's arch, else the global default. Used to drive quick-gen arch
- * from the target entity.
- */
-SB.entityPrimaryArch = function (entity) {
-    var profiles = (entity && Array.isArray(entity.profiles)) ? entity.profiles : [];
-    for (var i = 0; i < profiles.length; i++) {
-        if (profiles[i] && profiles[i].default && profiles[i].arch) return profiles[i].arch;
-    }
-    for (var j = 0; j < profiles.length; j++) {
-        if (profiles[j] && profiles[j].arch) return profiles[j].arch;
-    }
-    return SB.DEFAULT_ARCH;
-};
+/** List the distinct base-model archs an entity has render profiles for

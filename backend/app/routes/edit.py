@@ -240,8 +240,8 @@ async def api_edit_inpaint(request: Request):
 
     async with httpx.AsyncClient() as client:
         try:
-            source_name = await _upload_image_to_input(client, comfyui_url, image_url,
-                                                        prefix="SB_inpaint_src")
+            source_name = await _upload_image_or_data(client, comfyui_url, image_url,
+                                                       prefix="SB_inpaint_src")
             mask_name = await _upload_mask_data(client, comfyui_url, mask)
         except Exception as e:
             return JSONResponse({"error": f"Failed to upload images: {e}"}, status_code=500)
@@ -306,8 +306,8 @@ async def api_edit_instruct(request: Request):
 
     async with httpx.AsyncClient() as client:
         try:
-            source_name = await _upload_image_to_input(client, comfyui_url, image_url,
-                                                        prefix="SB_edit_src")
+            source_name = await _upload_image_or_data(client, comfyui_url, image_url,
+                                                       prefix="SB_edit_src")
         except Exception as e:
             return JSONResponse({"error": f"Failed to upload image: {e}"}, status_code=500)
 
@@ -400,8 +400,8 @@ async def api_edit_camera(request: Request):
 
     async with httpx.AsyncClient() as client:
         try:
-            source_name = await _upload_image_to_input(client, comfyui_url, image_url,
-                                                        prefix="SB_camera_src")
+            source_name = await _upload_image_or_data(client, comfyui_url, image_url,
+                                                       prefix="SB_camera_src")
         except Exception as e:
             return JSONResponse({"error": f"Failed to upload image: {e}"}, status_code=500)
 

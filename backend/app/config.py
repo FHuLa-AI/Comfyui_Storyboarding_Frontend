@@ -12,11 +12,18 @@ WORKFLOW_FILES: Dict[str, str] = {
     "image_first_flux": os.path.join(PROJECT_DIR, "workflows", "image_firstpass_flux.json"),
     "image_first_anima": os.path.join(PROJECT_DIR, "workflows", "image_firstpass_anima.json"),
     "image_first_zimage": os.path.join(PROJECT_DIR, "workflows", "image_firstpass_zimage.json"),
+    "image_first_krea2": os.path.join(PROJECT_DIR, "workflows", "image_firstpass_krea2.json"),
     "image_second": os.path.join(PROJECT_DIR, "workflows", "image_secondpass.json"),
     "image_second_flux": os.path.join(PROJECT_DIR, "workflows", "image_secondpass_flux.json"),
     "image_second_anima": os.path.join(PROJECT_DIR, "workflows", "image_secondpass_anima.json"),
     "image_second_zimage": os.path.join(PROJECT_DIR, "workflows", "image_secondpass_zimage.json"),
+    "image_second_krea2": os.path.join(PROJECT_DIR, "workflows", "image_secondpass_krea2.json"),
     "image_third": os.path.join(PROJECT_DIR, "workflows", "image_thirdpass.json"),
+    # Per-character detail pass (regional LoRA isolation): decodes the step-1 AC
+    # latent and runs ONLY the per-character detailers — no LatentUpscaleBy /
+    # global re-diffusion (that lives in image_second and destroys the regional
+    # composition). Modeled on regionalConditioningWith_v20's detailer phase.
+    "image_detail": os.path.join(PROJECT_DIR, "workflows", "image_detail.json"),
     "video_prompt": os.path.join(PROJECT_DIR, "workflows", "video_prompt.json"),
     "video_single": os.path.join(PROJECT_DIR, "workflows", "video_single.json"),
     "video_transition": os.path.join(PROJECT_DIR, "workflows", "video_transition.json"),
@@ -27,6 +34,15 @@ WORKFLOW_FILES: Dict[str, str] = {
     # Swappable workflows — user exports from ComfyUI and drops in workflows/
     "sam_segment": os.path.join(PROJECT_DIR, "workflows", "sam_segment.json"),
     "bg_remove": os.path.join(PROJECT_DIR, "workflows", "bg_remove.json"),
+    # Reference preprocessing (pose/depth/lineart/canny extraction) — starters
+    # bundled; swap via the feature workflow slots or replace the files.
+    "preprocess_pose": os.path.join(PROJECT_DIR, "workflows", "preprocess_pose.json"),
+    "preprocess_depth": os.path.join(PROJECT_DIR, "workflows", "preprocess_depth.json"),
+    "preprocess_lineart": os.path.join(PROJECT_DIR, "workflows", "preprocess_lineart.json"),
+    "preprocess_canny": os.path.join(PROJECT_DIR, "workflows", "preprocess_canny.json"),
+    # vid2vid — user-supplied (engine-specific); export in API format and bind
+    # via the feature slot, or place as workflows/vid2vid.json.
+    "vid2vid": os.path.join(PROJECT_DIR, "workflows", "vid2vid.json"),
     # SVI / LTX chain — editable templates loaded by their builders
     "wan_svi_segment": os.path.join(PROJECT_DIR, "workflows", "wan_svi_segment.json"),
     # Gen-3 chain segment (= wan_svi_segment + LoadLatent/ImageBatchExtendWithOverlap/
@@ -42,16 +58,31 @@ WORKFLOW_FILES: Dict[str, str] = {
 # The ComfyUI URL; override via COMFYUI_URL env var
 ENV_COMFYUI_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188")
 
+# ── Server-side data (JSON files) ───────────────────────────────────
+# NOTE: these were referenced by storage.py but never defined — importing
+# app.storage crashed. Defined here so server-side persistence actually works.
+DATA_DIR = os.path.join(BASE_DIR, "data")
+ENTITIES_DIR = os.path.join(DATA_DIR, "entities")
+GALLERIES_DIR = os.path.join(DATA_DIR, "galleries")
+ENTITY_TYPES = ["styles", "characters", "locations", "actions"]
+
+# User-imported custom workflow definitions (graph + input/output bindings)
+CUSTOM_WORKFLOWS_FILE = os.path.join(DATA_DIR, "custom_workflows.json")
+# Bundled importable templates (definition JSONs, *.sbwf.json)
+CUSTOM_WORKFLOW_TEMPLATES_DIR = os.path.join(PROJECT_DIR, "workflows", "templates")
+
 # SaveImage node IDs per stage (used to collect output images)
 STAGE_ROOTS: Dict[str, List[str]] = {
     "image_first": ["110"],
     "image_first_flux": ["110"],
     "image_first_anima": ["110"],
     "image_first_zimage": ["110"],
+    "image_first_krea2": ["110"],
     "image_second": ["109"],
     "image_second_flux": ["109"],
     "image_second_anima": ["109"],
     "image_second_zimage": ["109"],
+    "image_second_krea2": ["109"],
     "image_third": ["79"],
     "video_prompt": ["9"],       # ShowText node — text output
     "video_single": ["75"],      # SaveVideo node
@@ -63,6 +94,11 @@ STAGE_ROOTS: Dict[str, List[str]] = {
     "edit_outpaint": ["9"],      # same output as edit_instruct
     "sam_segment": ["9"],        # segment map output (adjust node ID to match your workflow)
     "bg_remove": ["9"],          # transparent PNG output (adjust node ID to match your workflow)
+    "preprocess_pose": ["9"],
+    "preprocess_depth": ["9"],
+    "preprocess_lineart": ["9"],
+    "preprocess_canny": ["9"],
+    "vid2vid": ["9"],            # video output node (VHS_VideoCombine / SaveVideo)
     "wan_svi_segment": ["video_output"],  # VHS_VideoCombine node (per-segment template)
     "wan_svi_chain_segment": ["2326"],    # VHS_VideoCombine — grown combined clip (own clip = node 30)
     "ltx_chain": ["75"],                 # SaveVideo node (template-based LTX workflow)
@@ -112,18 +148,10 @@ PROMPT_DEFAULTS = {
     "ollama_num_ctx": 16384,
 }
 
-# Wan SVI chain defaults — see wan_svi_builder.py for full set
-WAN_SVI_DEFAULTS = {
-    "megapixels": 0.5,
-    "length": 41,
-    "high_steps": 1,
-    "low_steps": 3,
-    "cfg": 1,
-    "motion_latent_count": 1,
-    "slots_to_cut": 1,
-    "frame_rate": 16,
-    "crf": 19,
-}
+# Wan SVI defaults live in wan_svi_builder.WAN_SVI_DEFAULTS (the only copy —
+# a stale duplicate here, with legacy kijai-era keys nothing imported, was
+# removed 2026-07-06; routes/video.py filters request settings by the
+# builder's keys).
 
 # Character showcase pipeline defaults. The prompt drives the output far more
 # than the seed (Multiscene Photoshoot LoRA), so the frontend builds it from an
@@ -152,3 +180,4 @@ SHOWCASE_CHUNK_FRAMES = (SHOWCASE_FRAME_COUNT - 1) // SHOWCASE_CHUNK_OUTPUTS  # 
 # the conditioning latent (temporal 65) won't match the chunk latent (temporal 17)
 # and sampling errors with a tensor-size mismatch. Also lost in the workflow split.
 SHOWCASE_CHUNK_LENGTH = SHOWCASE_CHUNK_FRAMES + 1  # 65
+                                       

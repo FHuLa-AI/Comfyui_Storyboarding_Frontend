@@ -72,6 +72,21 @@ def test_resolution_capped_defaults_within_hw_limit():
     assert WAN_SVI_DEFAULTS["length"] == 81
 
 
+def test_defaults_single_source_of_truth():
+    # The stale duplicate WAN_SVI_DEFAULTS in app.config (legacy kijai-era
+    # keys, imported by nothing) was removed 2026-07-06. The builder's dict is
+    # the only copy — routes/video.py filters request settings by ITS keys, so
+    # every accepted override key must live here.
+    from app import config
+    assert not hasattr(config, "WAN_SVI_DEFAULTS"), \
+        "app.config.WAN_SVI_DEFAULTS re-introduced — wan_svi_builder is the single source"
+    for key in ("length", "width", "height", "steps_total", "split_step",
+                "cfg_scale_start", "cfg_scale_end", "motion_latent_count",
+                "frame_rate", "crf", "high_noise_unet", "low_noise_unet",
+                "vae_name", "t5_name"):
+        assert key in WAN_SVI_DEFAULTS, f"missing settings key: {key}"
+
+
 def test_segment_lengths_override_length():
     wf = build_segment_workflows(
         ["a.png"], ["p"], single_shot_mode="first_frame", segment_lengths=[41])
@@ -238,26 +253,4 @@ def test_chain_segment_sets_endframe_int_to_last_index():
     # Node 2323 is the overlap-blend node here and must NOT get a spurious value.
     wf = build_segment_workflows(
         ["a.png"], ["p"], single_shot_mode="first_frame",
-        segment_index=1, prev_latent="p.latent", prev_video="p.mp4",
-        segment_lengths=[33])
-    g = wf[0]
-    assert g["2329"]["inputs"]["value"] == 32
-    assert "2328" in g
-    assert "value" not in g["2323"]["inputs"], "overlap node 2323 must be untouched"
-
-
-if __name__ == "__main__":
-    failures = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print(f"PASS {name}")
-            except AssertionError as e:
-                failures += 1
-                print(f"FAIL {name}: {e}")
-            except Exception as e:  # noqa: BLE001
-                failures += 1
-                print(f"ERROR {name}: {type(e).__name__}: {e}")
-    print(f"\n{'ALL PASSED' if not failures else str(failures) + ' FAILED'}")
-    sys.exit(1 if failures else 0)
+        segment_index=1, prev_

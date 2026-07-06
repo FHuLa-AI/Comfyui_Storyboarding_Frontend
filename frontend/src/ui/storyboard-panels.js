@@ -12,7 +12,7 @@ SB.renderStoryboardEditor = function () {
 
     // Preserve current picker selections across re-renders
     var _prevSelections = {};
-    ["styleId", "characterId", "locationId", "actionId"].forEach(function (name) {
+    ["styleId", "characterId", "characterIds", "locationId", "actionId"].forEach(function (name) {
         var h = document.querySelector('input[name="' + name + '"]');
         if (h && h.value) _prevSelections[name] = h.value;
     });
@@ -160,13 +160,88 @@ SB.renderStoryboardEditor = function () {
             }
         }
 
+        // Multi-character: character cards get a "+" corner control to add the
+        // character as an EXTRA on the shot (primary = normal tap, unchanged).
+        var addBtn = (name === "characterId" && !incompatible)
+            ? '<span class="pick-add" title="Add as extra character in this shot">+</span>'
+            : '';
+
         return '<button type="button" class="pick-card' + (isChild ? ' pick-card--child' : '') +
                 (incompatible ? ' pick-card--incompatible' : '') + '" data-pick-name="' + name +
                 '" data-pick-id="' + e.id + '" data-pick-type="' + entityType +
                 '" aria-disabled="' + (incompatible ? 'true' : 'false') + '" title="' + esc(titleText) + '">' +
-            thumb + childBadge +
+            thumb + childBadge + addBtn +
             '<div class="pick-label">' + esc(e.tag) + '</div>' +
         '</button>';
+    }
+
+    // ── Multi-character extras (phase 5) ─────────────────────────────────
+    // characterIds hidden input = [primary, ...extras] (CSV). Legacy
+    // characterId keeps the primary so all existing code paths still work.
+
+    function _charExtras() {
+        var idsEl = document.querySelector('input[name="characterIds"]');
+        var primEl = document.querySelector('input[name="characterId"]');
+        var ids = (idsEl && idsEl.value ? idsEl.value.split(",") : []).filter(Boolean);
+        var prim = primEl ? primEl.value : "";
+        return ids.filter(function (id) { return id && id !== prim; });
+    }
+
+    function _syncCharIds(extras) {
+        var idsEl = document.querySelector('input[name="characterIds"]');
+        var primEl = document.querySelector('input[name="characterId"]');
+        if (!idsEl) return;
+        var prim = (primEl && primEl.value) ? [primEl.value] : [];
+        idsEl.value = prim.concat(extras.filter(function (id) {
+            return prim.indexOf(id) < 0;
+        })).join(",");
+        _paintCharExtras();
+    }
+
+    function _paintCharExtras() {
+        var extras = _charExtras();
+        document.querySelectorAll('.pick-card[data-pick-name="characterId"]').forEach(function (card) {
+            var idx = extras.indexOf(card.dataset.pickId);
+            card.classList.toggle("pick-card--extra", idx >= 0);
+            var b = card.querySelector(".pick-extra-badge");
+            if (idx >= 0) {
+                if (!b) {
+                    b = document.createElement("span");
+                    b.className = "pick-extra-badge";
+                    card.appendChild(b);
+                }
+                b.textContent = String(idx + 2); // primary is #1
+            } else if (b) {
+                b.remove();
+            }
+        });
+    }
+
+    function _toggleExtraChar(card) {
+        if (card.classList.contains("pick-card--incompatible")) return;
+        var id = card.dataset.pickId;
+        var primEl = document.querySelector('input[name="characterId"]');
+        if (primEl && primEl.value === id) return; // the star can't also be an extra
+        var extras = _charExtras();
+        var i = extras.indexOf(id);
+        if (i >= 0) extras.splice(i, 1);
+        else extras.push(id);
+        _syncCharIds(extras);
+    }
+
+    function _onPickCardClick(card, event) {
+        if (event && event.target && event.target.closest(".pick-add")) {
+            event.stopPropagation();
+            _toggleExtraChar(card);
+            return;
+        }
+        _handlePickCard(card);
+        // A USER pick of a style becomes the scene's style (auto-selection on
+        // render goes through _handlePickCard directly and never persists).
+        if (card.dataset.pickName === "styleId" && SB.setSceneStyle) {
+            var scene = (document.querySelector('input[name="sceneLabel"]') || {}).value || "";
+            if (scene.trim()) SB.setSceneStyle(scene.trim(), card.dataset.pickId);
+        }
     }
 
     function _handlePickCard(card) {
@@ -181,6 +256,9 @@ SB.renderStoryboardEditor = function () {
         var entity = entityList.find(function (e) { return e.id === id; });
 
         if (hidden) hidden.value = id;
+        // Primary changed → recompute the [primary, ...extras] list (and drop
+        // the new primary from the extras if it was one).
+        if (name === "characterId") _syncCharIds(_charExtras());
 
         var immediateStrip = card.closest(".pick-strip");
         if (immediateStrip) immediateStrip.querySelectorAll(".pick-card").forEach(function (c) { c.classList.remove("pick-card--active"); });
@@ -241,7 +319,7 @@ SB.renderStoryboardEditor = function () {
                 childContainer.appendChild(levelDiv);
                 childContainer.style.display = "";
                 levelDiv.querySelectorAll(".pick-card").forEach(function (cc) {
-                    cc.addEventListener("click", function () { _handlePickCard(cc); });
+                    cc.addEventListener("click", function (e) { _onPickCardClick(cc, e); });
                 });
             }
 
@@ -294,7 +372,8 @@ SB.renderStoryboardEditor = function () {
                         : 'Set a scene label to import ' + type) +
                 '</div>' +
                 '<input type="hidden" name="' + name + '" value="" />' +
-                '<input type="hidden" name="' + name + 'Ancestors" value="" />';
+                '<input type="hidden" name="' + name + 'Ancestors" value="" />' +
+                (name === "characterId" ? '<input type="hidden" name="characterIds" value="" />' : '');
             return;
         }
 
@@ -321,11 +400,12 @@ SB.renderStoryboardEditor = function () {
             '</div>' +
             '<div class="pick-children-container" data-children-for="' + name + '" style="display:none;"></div>' +
             '<input type="hidden" name="' + name + '" value="' + sorted[0].id + '" />' +
-            '<input type="hidden" name="' + name + 'Ancestors" value="" />';
+            '<input type="hidden" name="' + name + 'Ancestors" value="" />' +
+            (name === "characterId" ? '<input type="hidden" name="characterIds" value="" />' : '');
 
-        // Wire card clicks
+        // Wire card clicks ("+" corner = toggle extra character)
         container.querySelectorAll(".pick-card").forEach(function (card) {
-            card.addEventListener("click", function () { _handlePickCard(card); });
+            card.addEventListener("click", function (e) { _onPickCardClick(card, e); });
         });
 
         // Wire search
@@ -371,9 +451,15 @@ SB.renderStoryboardEditor = function () {
             });
         });
 
-        // Auto-select: prefer previous selection, fall back to first — but never
-        // an arch-incompatible card. If nothing compatible exists, clear selection.
-        var target = prevSelectedId ? container.querySelector('.pick-card[data-pick-id="' + prevSelectedId + '"]:not(.pick-card--incompatible)') : null;
+        // Auto-select: scene style (styles only) → previous selection → first —
+        // but never an arch-incompatible card. If nothing compatible exists,
+        // clear selection.
+        var preferId = prevSelectedId;
+        if (name === "styleId" && SB.getSceneStyle) {
+            var sceneStyleId = SB.getSceneStyle(sceneLabel.trim());
+            if (sceneStyleId) preferId = sceneStyleId;
+        }
+        var target = preferId ? container.querySelector('.pick-card[data-pick-id="' + preferId + '"]:not(.pick-card--incompatible)') : null;
         if (!target) target = container.querySelector('.pick-card:not(.pick-card--incompatible)');
         if (target) {
             target.classList.add("pick-card--active");
@@ -381,6 +467,13 @@ SB.renderStoryboardEditor = function () {
         } else {
             var clearHidden = container.querySelector('input[name="' + name + '"]');
             if (clearHidden) clearHidden.value = "";
+        }
+
+        // Restore extra characters across re-renders (multi-character shots)
+        if (name === "characterId" && _prevSelections.characterIds) {
+            var idsEl = container.querySelector('input[name="characterIds"]');
+            if (idsEl) idsEl.value = _prevSelections.characterIds;
+            _syncCharIds(_charExtras());
         }
     }
 
@@ -500,23 +593,37 @@ SB.renderStoryboardPreview = function () {
     var proj = SB.loadProjects().find(function (p) { return p.id === SB.getActiveProjectId(); });
     if (proj) projectName = proj.name;
 
+    // "+ New shot" card — opens the composition builder (the primary way to
+    // create shots; the side form remains for power users).
+    var newShotCard =
+        '<div class="card-pol card-pol--new" id="sbNewShotCard" title="Compose a new shot">' +
+            '<div class="card-pol-img card-pol-new-inner">' +
+                '<div class="card-pol-new-plus">+</div>' +
+                '<div class="card-pol-new-label">New shot</div>' +
+            '</div>' +
+        '</div>';
+
     var cards = "";
     if (!shots.length) {
-        cards = '<div class="sb-empty" style="color:var(--muted);font-size:.9rem;padding:2rem;text-align:center;width:100%;">No shots yet. Add shots from the left panel.</div>';
+        cards = newShotCard;
     } else {
         cards = shots.map(function (shot, i) {
             var style = lookup(styles, shot.styleId);
-            var character = lookup(characters, shot.characterId);
+            var shotChars = SB.shotCharacterIds(shot).map(function (id) {
+                return lookup(characters, id);
+            }).filter(Boolean);
             var location = lookup(locations, shot.locationId);
             var action = lookup(actions, shot.actionId);
 
-            // Build tag chips
+            // Build tag chips (one per character — multi-character shots)
             function chipTag(entity) {
                 return entity ? entity.tag : '';
             }
             var tagChips =
                 (style     ? '<span class="chip chip--sty">' + esc(chipTag(style)) + '</span>' : '') +
-                (character ? '<span class="chip chip--chr">' + esc(chipTag(character)) + '</span>' : '') +
+                shotChars.map(function (character) {
+                    return '<span class="chip chip--chr">' + esc(chipTag(character)) + '</span>';
+                }).join('') +
                 (action    ? '<span class="chip chip--pos">' + esc(chipTag(action)) + '</span>' : '') +
                 (location  ? '<span class="chip chip--loc">' + esc(chipTag(location)) + '</span>' : '');
 
@@ -529,11 +636,20 @@ SB.renderStoryboardPreview = function () {
             var rot = SB._polRotations[i % SB._polRotations.length];
 
             var thumbHtml;
-            var activeJob = SB.jobs.getForShot(i, "image");
+            // Any active job for this shot (image, video, edit, …) — painting
+            // job state on mount is what makes progress survive navigation.
+            var activeJob = SB.jobs.getForShot(i);
             var shotThumbUrl = SB._bestImage(shot);
             if (shotThumbUrl) {
-                thumbHtml = '<div class="card-pol-img card-pol-img--click" data-shot-idx="' + i + '">' +
+                var busy = activeJob
+                    ? ' style="animation:sb-pulse 1.5s ease-in-out infinite;position:relative;"'
+                    : '';
+                thumbHtml = '<div class="card-pol-img card-pol-img--click" data-shot-idx="' + i + '"' + busy + '>' +
                     '<img src="' + esc(SB.resolveImageUrl(shotThumbUrl)) + '" alt="" />' +
+                    (activeJob
+                        ? '<span class="sb-gen-pct-overlay">' + (activeJob.percent || 0) + '%</span>' +
+                          '<button class="card-pol-cancel" data-job-id="' + esc(activeJob.id) + '" title="Cancel">&times;</button>'
+                        : '') +
                 '</div>';
             } else if (activeJob) {
                 var pv = activeJob.previewUrl;
@@ -653,6 +769,7 @@ SB.renderStoryboardPreview = function () {
         if (inGroup) {
             interleaved.push('</div></div>');
         }
+        interleaved.push(newShotCard);
         cards = interleaved.join('');
     }
 
@@ -675,6 +792,14 @@ SB.renderStoryboardPreview = function () {
 
     // Re-attach shot detail overlay if it was open
     if (_savedOverlay) SB.$("#generationPanel").appendChild(_savedOverlay);
+
+    // Wire the "+ New shot" card → composition builder
+    var newCard = document.getElementById("sbNewShotCard");
+    if (newCard) {
+        newCard.addEventListener("click", function () {
+            if (SB.compositionBuilder) SB.compositionBuilder.open();
+        });
+    }
 
     // Wire (+) create buttons — generate shot image
     SB.$("#generationPanel").querySelectorAll(".card-pol-create").forEach(function (el) {

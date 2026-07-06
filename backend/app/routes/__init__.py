@@ -15,10 +15,15 @@ from app.routes.proxy import router as proxy_router
 from app.routes.thumbnail import router as thumbnail_router
 from app.routes.ws_proxy import router as ws_proxy_router
 from app.routes.interrupt import router as interrupt_router
+from app.routes.custom_workflows import router as custom_workflows_router
+from app.routes.feature_workflows import router as feature_workflows_router
+from app.routes.media import router as media_router
+from app.routes.preprocess import router as preprocess_router
 
 all_routers = [
     config_router, run_router, queue_router, history_router,
     system_router, refine_router, video_router, edit_router,
     export_router, sam_router, proxy_router, thumbnail_router,
-    ws_proxy_router, interrupt_router,
+    ws_proxy_router, interrupt_router, custom_workflows_router,
+    feature_workflows_router, media_router, preprocess_router,
 ]

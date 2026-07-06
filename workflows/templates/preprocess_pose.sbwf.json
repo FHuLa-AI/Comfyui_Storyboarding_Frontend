@@ -1,0 +1,37 @@
+{
+  "name": "Pose extractor (DWPose)",
+  "description": "Extracts an OpenPose-style skeleton from a reference image for pose-guided composition. Requires the comfyui_controlnet_aux node pack. If your installed node version has different widget fields, export your own workflow in API format, import it, and rebind the inputs.",
+  "category": "preprocess",
+  "graph": {
+    "1": {
+      "class_type": "LoadImage",
+      "_meta": { "title": "Reference image" },
+      "inputs": { "image": "example.png", "upload": "image" }
+    },
+    "2": {
+      "class_type": "DWPreprocessor",
+      "_meta": { "title": "DWPose estimator" },
+      "inputs": {
+        "detect_hand": "enable",
+        "detect_body": "enable",
+        "detect_face": "enable",
+        "resolution": 1024,
+        "bbox_detector": "yolox_l.onnx",
+        "pose_estimator": "dw-ll_ucoco_384_bs5.torchscript.pt",
+        "image": ["1", 0]
+      }
+    },
+    "9": {
+      "class_type": "SaveImage",
+      "_meta": { "title": "Pose map output" },
+      "inputs": { "filename_prefix": "SB_pose", "images": ["2", 0] }
+    }
+  },
+  "inputs": [
+    { "key": "source_image", "label": "Reference image", "type": "image", "node_id": "1", "field": "image", "default": null },
+    { "key": "resolution", "label": "Detection resolution", "type": "number", "node_id": "2", "field": "resolution", "default": 1024 }
+  ],
+  "outputs": [
+    { "node_id": "9", "kind": "image" }
+  ]
+}

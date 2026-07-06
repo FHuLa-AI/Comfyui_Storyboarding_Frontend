@@ -1,0 +1,36 @@
+{
+  "name": "Canny edge extractor",
+  "description": "Extracts Canny edges from a reference image for edge-guided composition. Requires the comfyui_controlnet_aux node pack. Rebind after re-exporting if your node version differs.",
+  "category": "preprocess",
+  "graph": {
+    "1": {
+      "class_type": "LoadImage",
+      "_meta": { "title": "Reference image" },
+      "inputs": { "image": "example.png", "upload": "image" }
+    },
+    "2": {
+      "class_type": "CannyEdgePreprocessor",
+      "_meta": { "title": "Canny edges" },
+      "inputs": {
+        "low_threshold": 100,
+        "high_threshold": 200,
+        "resolution": 1024,
+        "image": ["1", 0]
+      }
+    },
+    "9": {
+      "class_type": "SaveImage",
+      "_meta": { "title": "Edge map output" },
+      "inputs": { "filename_prefix": "SB_canny", "images": ["2", 0] }
+    }
+  },
+  "inputs": [
+    { "key": "source_image", "label": "Reference image", "type": "image", "node_id": "1", "field": "image", "default": null },
+    { "key": "low_threshold", "label": "Low threshold", "type": "number", "node_id": "2", "field": "low_threshold", "default": 100 },
+    { "key": "high_threshold", "label": "High threshold", "type": "number", "node_id": "2", "field": "high_threshold", "default": 200 },
+    { "key": "resolution", "label": "Detection resolution", "type": "number", "node_id": "2", "field": "resolution", "default": 1024 }
+  ],
+  "outputs": [
+    { "node_id": "9", "kind": "image" }
+  ]
+}

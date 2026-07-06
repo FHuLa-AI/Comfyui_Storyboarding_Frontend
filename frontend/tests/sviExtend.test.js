@@ -30,6 +30,10 @@ SB.buildCombinedMapping = () => "MAP";
 SB.buildWanLoraMapping = (libs, lvl) => (lvl === "high" ? "HI" : "LO");
 SB.escapeHtml = (s) => String(s == null ? "" : s);
 SB._currentStepImage = (shot) => (shot && shot.imageUrl) || "/shot.png";
+// Multi-character helper (real impl in gen-helpers.js, phase 5)
+SB.shotCharacterIds = (shot) => (shot && Array.isArray(shot.characterIds) && shot.characterIds.length)
+    ? shot.characterIds.filter(Boolean)
+    : (shot && shot.characterId ? [shot.characterId] : []);
 
 const SRC = path.join(__dirname, "..", "src", "ui", "shot-video.js");
 const indirectEval = eval;

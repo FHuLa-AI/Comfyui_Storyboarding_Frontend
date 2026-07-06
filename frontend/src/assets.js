@@ -78,7 +78,49 @@ SB.assets = (function () {
         _save(list);
         console.log("[assets.add] NEW entry saved, total:", list.length);
 
+        // Videos: probe fps/frames/duration in the background (clip metadata
+        // for the timeline editor). Fire-and-forget — failure is non-fatal.
+        if (entry.type === "video" && !(entry.media && entry.media.fps)) {
+            probeVideo(entry.url);
+        }
+
         return entry;
+    }
+
+    /**
+     * Fetch fps/frames/duration/dimensions for a video asset from the backend
+     * media service and store them on the asset (asset.media). Idempotent.
+     */
+    async function probeVideo(videoUrl) {
+        try {
+            var apiBase = SB.getApiBaseUrl();
+            if (!apiBase || !videoUrl) return null;
+            var res = await fetch(apiBase + "/api/media/probe", {
+                method: "POST",
+                headers: SB.comfyHeaders ? SB.comfyHeaders() : { "Content-Type": "application/json" },
+                body: JSON.stringify({ video_url: videoUrl }),
+            });
+            if (!res.ok) return null;
+            var info = await res.json();
+            if (!info || !info.fps) return null;
+
+            var list = _load();
+            var idx = list.findIndex(function (a) { return a.url === videoUrl; });
+            if (idx >= 0) {
+                list[idx].media = Object.assign({}, list[idx].media, {
+                    fps: info.fps,
+                    frames: info.frames,
+                    duration: info.duration,
+                    width: info.width,
+                    height: info.height,
+                });
+                _save(list);
+            }
+            return info;
+        } catch (e) {
+            console.warn("[assets] probe failed:", e);
+            return null;
+        }
     }
 
     /**
@@ -534,6 +576,7 @@ SB.assets = (function () {
         add: add,
         addEdit: addEdit,
         addVideo: addVideo,
+        probeVideo: probeVideo,
         query: query,
         queryAsBooks: queryAsBooks,
         persistSteps: persistSteps,

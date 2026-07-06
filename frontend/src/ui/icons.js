@@ -48,6 +48,16 @@ SB._craftPaths = {
     pose:     '<circle cx="10" cy="4" r="1.5"/><line x1="10" y1="5.5" x2="10" y2="11"/><line x1="10" y1="11" x2="7" y2="16"/><line x1="10" y1="11" x2="13" y2="16"/><line x1="6" y1="8.5" x2="14" y2="8.5"/>',
     mortar:   '<path d="M4 16h12l-2-8H6z"/><line x1="10" y1="8" x2="10" y2="4"/><line x1="7" y1="4" x2="13" y2="4"/>',
     copy:     '<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M13 7V5a1.5 1.5 0 00-1.5-1.5H4A1.5 1.5 0 002.5 5v7.5A1.5 1.5 0 004 14h2"/>',
+    // Workflow node graph — two nodes wired into one, with ports (custom icon
+    // for the per-feature workflow slots)
+    workflow: '<rect x="1.5" y="2.5" width="6.5" height="5" rx="1.5"/>' +
+              '<rect x="1.5" y="12.5" width="6.5" height="5" rx="1.5"/>' +
+              '<rect x="12" y="7.5" width="6.5" height="5" rx="1.5"/>' +
+              '<path d="M8.6 5c1.7 0 1.7 5 3.4 5"/>' +
+              '<path d="M8.6 15c1.7 0 1.7-5 3.4-5"/>' +
+              '<circle cx="8.3" cy="5" r=".85" fill="currentColor" stroke="none"/>' +
+              '<circle cx="8.3" cy="15" r=".85" fill="currentColor" stroke="none"/>' +
+              '<circle cx="11.8" cy="10" r=".85" fill="currentColor" stroke="none"/>',
 };
 
 /**

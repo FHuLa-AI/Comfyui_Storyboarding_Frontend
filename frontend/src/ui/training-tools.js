@@ -6,6 +6,61 @@ window.SB = window.SB || {};
 
 // ---- LoRA Training Data batch generation ----
 
+/**
+ * Direct-path generation params for ONE training-set image (pure; the
+ * BranchingWildcard params this used to send were retired 2026-07-04).
+ * Mirrors _buildGenParams' direct section: arch from the style, entities
+ * resolved to their leaf + arch views, prompt/LoRA/negativeAdd client-side.
+ *
+ * @param {Object} o { selStyle, resolvedChar, resolvedAct, resolvedLoc,
+ *                     selComp, selAngle, libs, settings, seed }
+ * @returns {Object} /api/queue params (stage image_first + model_arch routing)
+ */
+SB._trainingDirectParams = function (o) {
+    var s = o.settings || {};
+    var selStyle = o.selStyle || null;
+    var modelArch = ((selStyle && selStyle.modelArch) || SB.DEFAULT_ARCH || "illustrious").trim();
+    var rLibs = SB.resolveLibsForArch(o.libs || {}, modelArch).libs;
+
+    function rv(t, resolved) {
+        if (!resolved || !resolved.chain || !resolved.chain.length) return null;
+        var leaf = resolved.chain[resolved.chain.length - 1];
+        return (rLibs[t] || []).find(function (e) { return e.id === leaf.id; }) || leaf;
+    }
+    var rvStyle = selStyle
+        ? ((rLibs.styles || []).find(function (e) { return e.id === selStyle.id; }) || selStyle)
+        : null;
+    var rvChar = rv("characters", o.resolvedChar);
+    var rvAct  = rv("actions", o.resolvedAct);
+    var rvLoc  = rv("locations", o.resolvedLoc);
+    var promptEntities = [rvStyle, rvChar, rvAct, rvLoc];
+
+    var resolvedPrompt = SB.buildResolvedPrompt({
+        quality: SB.BASE_QUALITY_PROMPT,
+        style: rvStyle,
+        composition: SB.compAnglePrompt(o.selComp, SB.COMP_PROMPTS),
+        angle: SB.compAnglePrompt(o.selAngle, SB.ANGLE_PROMPTS),
+        characters: rvChar ? [rvChar] : [],
+        action: rvAct,
+        location: rvLoc,
+    });
+    var negAdds = promptEntities.map(function (e) {
+        return e ? (e.negativeAdd || "").trim() : "";
+    }).filter(Boolean);
+
+    return {
+        seed: o.seed,
+        width: parseInt(SB.archSetting(s, modelArch, "width") || s.imgWidth) || 768,
+        height: parseInt(SB.archSetting(s, modelArch, "height") || s.imgHeight) || 1360,
+        resolved_prompt: resolvedPrompt,
+        lora_stack: SB.buildLoraStackList(promptEntities),
+        positive_prompt: "",
+        negative_prompt: negAdds.join(", "),
+        checkpoint: SB.resolveCheckpoint(selStyle, modelArch, s),
+        model_arch: modelArch,
+    };
+};
+
 SB._showTrainingDataPanel = function (type, entity) {
     // Show a modal overlay for configuring training data generation
     var esc = SB.escapeHtml;
@@ -219,33 +274,15 @@ SB._runTrainingBatch = async function (type, entity, modal) {
         var resolvedAct  = selected.actions    ? SB._resolveEntityPath("actions", selected.actions, _navHint("actions")) : null;
         var resolvedLoc  = selected.locations  ? SB._resolveEntityPath("locations", selected.locations, _navHint("locations")) : null;
 
-        // Build fully explicit path
-        var pathParts = ["Styles"];
+        // Direct-path params (BW retired): prompt + LoRA stack client-side.
         var selStyle = selected.styles;
-        pathParts.push(selStyle ? (selStyle.tag || "").trim() : "nostyle");
-        pathParts.push(selComp);
-        pathParts.push(selAngle);
-        if (resolvedChar) resolvedChar.tags.forEach(function (t) { pathParts.push(t); });
-        if (resolvedAct)  resolvedAct.tags.forEach(function (t) { pathParts.push(t); });
-        if (resolvedLoc)  resolvedLoc.tags.forEach(function (t) { pathParts.push(t); });
-
-        var combinedMapping = SB.buildCombinedMapping(libs);
-        var checkpoint = (selStyle && selStyle.checkpoint || "").trim() || s.imgCheckpoint || null;
-
         var seed = (fixedSeed >= 0) ? fixedSeed : Math.floor(Math.random() * 2147483647);
-
-        var params = {
-            seed: seed,
-            width: parseInt(s.imgWidth) || 768,
-            height: parseInt(s.imgHeight) || 1360,
-            mapping_styles: combinedMapping,
-            image_lora_mapping: SB.buildImageLoraMapping(libs),
-            lora_mapping: SB.buildWanLoraMapping(libs),
-            path: pathParts.join("/"),
-            positive_prompt: "",
-            negative_prompt: "",
-            checkpoint: checkpoint,
-        };
+        var params = SB._trainingDirectParams({
+            selStyle: selStyle,
+            resolvedChar: resolvedChar, resolvedAct: resolvedAct, resolvedLoc: resolvedLoc,
+            selComp: selComp, selAngle: selAngle,
+            libs: libs, settings: s, seed: seed,
+        });
 
         // Build caption from template
         var caption = captionTemplate
@@ -298,7 +335,7 @@ SB._runTrainingBatch = async function (type, entity, modal) {
                     url: imgUrl,
                     caption: caption,
                     seed: seed,
-                    path: pathParts.join("/"),
+                    prompt: params.resolved_prompt,
                 });
                 // Add thumbnail to grid
                 var thumb = document.createElement("img");

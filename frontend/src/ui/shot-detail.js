@@ -3,6 +3,118 @@
  */
 window.SB = window.SB || {};
 
+// ---- Shot ↔ Workshop round trip (phase B2) ----
+// Opens the Workshop on the shot's current step image. "Use this image"
+// saves the result into the step's edit history (same path as the edit
+// tools); "Use depth" locks the shot's composition to an extracted depth
+// map (depth-conditioned archs pick it up on the next generate).
+SB._openShotWorkshop = function (shotIdx) {
+    var shot = SB.state.storyboardShots[shotIdx];
+    if (!shot || !SB.workshop) return;
+    var img = SB._currentStepImage ? SB._currentStepImage(shot)
+        : (shot.media && shot.media["1"] && shot.media["1"].imageUrl);
+    if (!img) {
+        alert("Generate the shot first — the Workshop needs an image to work on.");
+        return;
+    }
+    SB.workshop.open(img, {
+        label: shot.label || "shot",
+        onUse: function (url) {
+            SB._autoSaveEditResult(url, shotIdx, "workshop", "workshop result");
+            if (SB.toast) SB.toast("Saved into the shot's edits");
+            SB._showShotDetail(shotIdx);   // refresh the detail view
+        },
+        onUseDepth: function (url) {
+            var s = SB.state.storyboardShots[shotIdx];
+            if (!s) return;
+            s.depthMap = url;
+            SB.saveStoryboardShots(SB.state.storyboardShots);
+            if (SB.toast) SB.toast("Composition locked to this depth map");
+        },
+    });
+};
+
+// ---- Composition snapshot (read-only tab on the shot detail) ----
+// A shot built in the visual composer carries the stage that produced it
+// (pose composite, per-actor placements + "what they're doing" lines, control
+// maps + strengths, regional mode). Surface it as a tab so you can see WHY a
+// shot looks the way it does — and what to tweak on a re-generate.
+
+SB._shotHasComposition = function (shot) {
+    if (!shot) return false;
+    var c = shot.composition;
+    return !!(
+        (c && (c.poseComposite || (c.placements || []).length || (c.segments || []).length)) ||
+        shot.depthMap || shot.cannyMap || (shot.regions && shot.regions.length)
+    );
+};
+
+SB._compositionTabHtml = function (shot, characters) {
+    var esc = SB.escapeHtml;
+    var c = shot.composition || {};
+    characters = characters || (SB.loadEntities ? SB.loadEntities("characters") : []);
+    function charTag(id) {
+        var e = characters.find(function (x) { return x.id === id; });
+        return e ? (e.tag || e.name || id) : id;
+    }
+    function resolveUrl(u) { return SB.resolveImageUrl ? SB.resolveImageUrl(u) : u; }
+
+    // Control maps (pose / depth / edges) as labelled thumbnails.
+    var maps = [];
+    if (c.poseComposite) maps.push(["Pose", c.poseComposite]);
+    if (shot.depthMap) maps.push(["Depth", shot.depthMap]);
+    if (shot.cannyMap) maps.push(["Edges", shot.cannyMap]);
+    var mapsHtml = maps.map(function (m) {
+        return '<figure class="shot-comp-map">' +
+            '<img src="' + esc(resolveUrl(m[1])) + '" alt="' + esc(m[0]) + ' map" loading="lazy" />' +
+            '<figcaption>' + esc(m[0]) + '</figcaption></figure>';
+    }).join("");
+
+    // Per-actor rows: character tag + the segment line ("dancing", "casting…").
+    var segs = {};
+    (c.segments || []).forEach(function (s) { segs[s.characterId] = s.prompt; });
+    var actorIds = (c.placements || []).map(function (p) { return p.characterId; });
+    (c.segments || []).forEach(function (s) {
+        if (actorIds.indexOf(s.characterId) < 0) actorIds.push(s.characterId);
+    });
+    actorIds = actorIds.filter(function (id, i, a) { return id && a.indexOf(id) === i; });
+    var actorsHtml = actorIds.map(function (id) {
+        var line = (segs[id] || "").trim();
+        return '<div class="shot-comp-actor">' +
+            '<span class="sb-chip sb-chip--char">' + esc(charTag(id)) + '</span>' +
+            (line ? '<span class="shot-comp-line">' + esc(line) + '</span>' : '') +
+            '</div>';
+    }).join("");
+
+    // Control apply strengths + optional window.
+    function ctrl(kind, label) {
+        var st = shot.controlStrength && shot.controlStrength[kind];
+        if (st == null) return "";
+        var s0 = shot.controlStart && shot.controlStart[kind];
+        var e0 = shot.controlEnd && shot.controlEnd[kind];
+        var win = (s0 != null && e0 != null) ? ' <small>(' + s0 + "–" + e0 + ")</small>" : "";
+        return '<span class="shot-comp-ctrl">' + label + " <b>" + st + "</b>" + win + "</span>";
+    }
+    var ctrls = [];
+    if (c.poseComposite) ctrls.push(ctrl("pose", "Pose"));
+    if (shot.depthMap) ctrls.push(ctrl("depth", "Depth"));
+    if (shot.cannyMap) ctrls.push(ctrl("canny", "Edges"));
+    ctrls = ctrls.filter(Boolean);
+
+    var regional = (shot.regions && shot.regions.length)
+        ? (shot.attentionCouple ? "Attention Couple" : "Masked prompt")
+        : "";
+
+    return '<div class="shot-comp-tab">' +
+        (mapsHtml ? '<div class="shot-comp-maps">' + mapsHtml + "</div>" : "") +
+        '<div class="shot-comp-meta">' +
+            (regional ? '<div class="shot-comp-mode">Regional separation: <b>' + esc(regional) + "</b></div>" : "") +
+            (actorsHtml ? '<div class="shot-comp-actors">' + actorsHtml + "</div>" : "") +
+            (ctrls.length ? '<div class="shot-comp-ctrls">' + ctrls.join("") + "</div>" : "") +
+        "</div>" +
+    "</div>";
+};
+
 // ---- Shot detail overlay ----
 
 SB._showShotDetail = function (shotIdx) {
@@ -50,6 +162,7 @@ SB._showShotDetail = function (shotIdx) {
     var currentStepVideo = stepVideos[currentStep] || null;
 
     var hasImage = !!stepUrls[1];
+    var hasComp = SB._shotHasComposition(shot);
 
     // Video tab: base prompt is the combined desc2 descriptions of the shot's
     // entities; each engine pre-fills its own editable prompt from it so the
@@ -103,6 +216,7 @@ SB._showShotDetail = function (shotIdx) {
                         (character ? '<span class="sb-chip sb-chip--char" title="' + esc(character.name) + '">' + esc(character.tag) + '</span>' : '') +
                         (action    ? '<span class="sb-chip sb-chip--action" title="' + esc(action.name) + '">' + esc(action.tag) + '</span>' : '') +
                         (location  ? '<span class="sb-chip sb-chip--loc" title="' + esc(location.name) + '">' + esc(location.tag) + '</span>' : '') +
+                        (shot.depthMap ? '<span class="sb-chip sb-chip--depth" title="Composition locked to a depth map">depth</span>' : '') +
                     '</div>' +
                 '</div>' +
                 /* ── Top-right: tool tab icons ── */
@@ -110,6 +224,8 @@ SB._showShotDetail = function (shotIdx) {
                     '<button class="shot-tab-btn" data-tab="video" title="Video">' + SB.icon("video", 16) + '</button>' +
                     '<button class="shot-tab-btn" data-tab="edit" title="Edit">' + SB.icon("paintbrush", 16) + '</button>' +
                     '<button class="shot-tab-btn" data-tab="camera" title="3D Camera">' + SB.icon("camera", 16) + '</button>' +
+                    (hasComp ? '<button class="shot-tab-btn" data-tab="composition" title="Composition (pose &amp; control)">' + SB.icon("layers", 16) + '</button>' : '') +
+                    '<button class="shot-tab-btn" data-tab="workshop" title="Workshop (fix, split, extract)">' + SB.craftIcon("wand", 16) + '</button>' +
                 '</div>' +
                 /* ── Bottom: video toggle + steps + action buttons ── */
                 (currentStepVideo
@@ -121,11 +237,22 @@ SB._showShotDetail = function (shotIdx) {
                 '<div class="shot-detail-steps">' +
                     '<button class="shot-step-btn shot-step-btn--redo" data-action="regenerate" title="Regenerate">' + SB.icon("refresh-cw", 14) + '</button>' +
                     [1, 2, 3].map(function (n) {
-                        var active = n === currentStep ? " active" : "";
-                        var avail = stepUrls[n] ? "" : " disabled";
                         var labels = { 1: "Base", 2: "Refine", 3: "Upscale" };
-                        return '<button class="shot-step-btn' + active + avail + '" data-step="' + n + '"' +
-                            (n === 3 && !stepUrls[2] ? ' disabled' : '') + '>' + labels[n] + '</button>';
+                        // Green = the step you're LOOKING at. A step whose
+                        // PREREQUISITE exists is actionable (click = generate)
+                        // and must not look dead — only truly-blocked steps
+                        // (upscale without refine) dim. For staged multi-char
+                        // shots Refine carries the per-character identity
+                        // passes (layout-base architecture).
+                        var isActive = n === currentStep;
+                        var canGen = (n === 2 && !!stepUrls[1]) ||
+                                     (n === 3 && !!stepUrls[2]);
+                        var blocked = !stepUrls[n] && !canGen;
+                        return '<button class="shot-step-btn' +
+                            (isActive ? ' active' : '') + (blocked ? ' disabled' : '') +
+                            '" data-step="' + n + '"' + (blocked ? ' disabled' : '') +
+                            (!stepUrls[n] && canGen ? ' title="Generate ' + labels[n] + '"' : '') +
+                            '>' + labels[n] + '</button>';
                     }).join("") +
                 '</div>' +
                 /* ── Slide-up drawer: tool panels ── */
@@ -179,6 +306,18 @@ SB._showShotDetail = function (shotIdx) {
                         '</div>' +
                         '<div class="shot-edit-panel" id="shotEditPanel"></div>' +
                     '</div>' +
+                    /* ---- Composition snapshot (read-only) ---- */
+                    (hasComp
+                        ? '<div class="shot-tab-content" id="shotTabComposition" style="display:none;">' +
+                            SB._compositionTabHtml(shot, characters) +
+                            (shot.regions && shot.regions.length
+                                ? '<button class="btn btn-ghost btn-small" data-action="preview-masks" ' +
+                                  (hasImage ? '' : 'disabled ') +
+                                  'title="Render the EXACT masks the identity/refine pass will use (per character: identity box + face gate) — no sampling, debug only">' +
+                                  SB.icon("grid", 13) + ' preview refine masks</button>'
+                                : '') +
+                          '</div>'
+                        : '') +
                     /* ---- 3D Camera controls ---- */
                     '<div class="shot-tab-content" id="shotTabCamera" style="display:none;">' +
                         '<div class="camera-sub-tabs">' +
@@ -266,12 +405,46 @@ SB._showShotDetail = function (shotIdx) {
         });
     });
 
-    // Wire regenerate
+    // Wire the mask-debug preview (composition tab): backend renders the
+    // EXACT identity/face masks the refine pass will use — no sampling.
+    var maskDbgBtn = overlay.querySelector('[data-action="preview-masks"]');
+    if (maskDbgBtn) {
+        maskDbgBtn.addEventListener("click", function () {
+            if (maskDbgBtn.disabled) return;
+            maskDbgBtn.disabled = true;
+            maskDbgBtn.textContent = "rendering masks…";
+            SB._previewRefineMasks(shotIdx, function () {
+                if (maskDbgBtn.isConnected) {
+                    maskDbgBtn.disabled = false;
+                    maskDbgBtn.innerHTML = SB.icon("grid", 13) + " preview refine masks";
+                }
+            });
+        });
+    }
+
+    // Wire regenerate — ONE contextual redo: it re-runs the step you're
+    // LOOKING at (refine/upscale → re-run that step; base → full regenerate).
+    // Alt+click always does the full start-over (wipe + base regen).
     var regenBtn = overlay.querySelector('[data-action="regenerate"]');
     if (regenBtn) {
-        regenBtn.addEventListener("click", function () {
+        if (currentStep === 2 && stepUrls[2]) {
+            regenBtn.title = "Re-run Refine — Alt+click to start over";
+        } else if (currentStep === 3 && stepUrls[3]) {
+            regenBtn.title = "Re-run Upscale — Alt+click to start over";
+        }
+        regenBtn.addEventListener("click", function (ev) {
+            if (!ev.altKey) {
+                if (currentStep === 2 && stepUrls[2]) {
+                    SB._refineShotImage(shotIdx, 2, overlay);
+                    return;
+                }
+                if (currentStep === 3 && stepUrls[3]) {
+                    SB._refineShotImage(shotIdx, 3, overlay);
+                    return;
+                }
+            }
             overlay.remove();
-            // Clear existing media and regenerate
+            // Full start-over: clear existing media and regenerate the base
             shot.media = {};
             shot.params = null;
             shot._viewStep = 1;
@@ -350,6 +523,12 @@ SB._showShotDetail = function (shotIdx) {
         tabBtn.addEventListener("click", function () {
             var tab = tabBtn.dataset.tab;
 
+            // Workshop is an overlay, not a drawer tab — open and bail.
+            if (tab === "workshop") {
+                SB._openShotWorkshop(shotIdx);
+                return;
+            }
+
             // Toggle: clicking active tab closes drawer
             if (_activeTab === tab) {
                 // WAN video tab whose filmstrip is currently hidden (e.g. behind the
@@ -387,6 +566,8 @@ SB._showShotDetail = function (shotIdx) {
             overlay.querySelector("#shotTabVideo").style.display   = tab === "video"   ? "" : "none";
             overlay.querySelector("#shotTabEdit").style.display    = tab === "edit"    ? "" : "none";
             overlay.querySelector("#shotTabCamera").style.display  = tab === "camera"  ? "" : "none";
+            var _compEl = overlay.querySelector("#shotTabComposition");
+            if (_compEl) _compEl.style.display = tab === "composition" ? "" : "none";
 
             // Deactivate mask when leaving edit tab
             var editPanel = overlay.querySelector("#shotEditPanel");
@@ -555,71 +736,4 @@ SB._showShotDetail = function (shotIdx) {
         }
         function updateFromSliders() {
             var az   = getActive(azRow);
-            var el   = getActive(elRow);
-            var dist = getActive(distRow);
-            updatePromptPreview("<sks> " + [az, el, dist].filter(Boolean).join(" "));
-        }
-
-        [azRow, elRow, distRow].forEach(function (row) {
-            if (!row) return;
-            row.addEventListener("click", function (e) {
-                var btn = e.target.closest(".cam-btn");
-                if (!btn) return;
-                row.querySelectorAll(".cam-btn").forEach(function (b) { b.classList.remove("active"); });
-                btn.classList.add("active");
-                updateFromSliders();
-            });
-        });
-
-        // ---- LoRA strength slider ----
-        if (slider && sliderVal) {
-            slider.addEventListener("input", function () {
-                sliderVal.textContent = parseFloat(slider.value).toFixed(2);
-            });
-        }
-
-        // ---- Reset button ----
-        var resetBtn = overlay.querySelector('[data-action="reset-camera"]');
-        if (resetBtn) {
-            resetBtn.addEventListener("click", function () {
-                if (_camera3dInited) SB.CameraControl3D.reset();
-                // Reset slider buttons
-                if (azRow) { azRow.querySelectorAll(".cam-btn").forEach(function (b, i) { b.classList.toggle("active", i === 0); }); }
-                if (elRow) { elRow.querySelectorAll(".cam-btn").forEach(function (b, i) { b.classList.toggle("active", i === 1); }); }
-                if (distRow) { distRow.querySelectorAll(".cam-btn").forEach(function (b, i) { b.classList.toggle("active", i === 1); }); }
-                updatePromptPreview("<sks> front view eye-level shot medium shot");
-                if (statusEl) statusEl.textContent = "No camera movement";
-            });
-        }
-
-        // ---- Generate button ----
-        var genBtn = overlay.querySelector('[data-action="run-camera"]');
-        if (genBtn && !genBtn.disabled) {
-            genBtn.addEventListener("click", function () {
-                var strength = slider ? parseFloat(slider.value) : 0.9;
-                SB._runCameraAngle(shotIdx, _currentPrompt, strength, overlay);
-            });
-        }
-
-        // Clean up 3D scene when overlay is removed
-        var observer = new MutationObserver(function () {
-            if (!overlay.isConnected) {
-                if (_camera3dInited) SB.CameraControl3D.destroy();
-                observer.disconnect();
-            }
-        });
-        observer.observe(document.body, { childList: true });
-    })();
-
-    // Keyboard: Escape to close
-    function onKey(e) {
-        if (e.key === "Escape") {
-            overlay.remove();
-            document.querySelectorAll(".card-pol--active").forEach(function (el) { el.classList.remove("card-pol--active"); });
-            document.removeEventListener("keydown", onKey);
-        }
-    }
-    document.addEventListener("keydown", onKey);
-};
-
-
+          

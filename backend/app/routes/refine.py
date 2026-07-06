@@ -25,9 +25,57 @@ import httpx
 
 from app.config import WORKFLOW_FILES
 from app.models import RunPayload, StageParams
-from app.workflow import load_workflow, apply_param_map
+from app.workflow import (
+    load_workflow, apply_param_map, build_detailers,
+    build_regions, build_attention_couple, build_regional_pass,
+    build_regional_upscale, strip_controlnet, strip_krea2_control,
+    build_mask_debug,
+)
 from app.comfy_client import queue_prompt, poll_for_images
-from app.utils import comfyui_from_header, client_id_from_header, preview_method_from_header
+from app.utils import comfyui_from_header, client_id_from_header, \
+    preview_method_from_header, ensure_seed
+
+
+def _resolve_seed(params) -> None:
+    """Seed convention: -1 resolves EXPLICITLY before injection — plain
+    KSampler archs (krea2) reject negative seeds."""
+    if getattr(params, "seed", None) is not None and params.seed < 0:
+        params.seed = ensure_seed(params.seed)
+
+
+async def _prepare_regional(graph, params, client, comfyui_url,
+                            first_pass=False) -> None:
+    """
+    Regional shots (params.regions): upload the region masks (data URLs from
+    the stored shot params) and rebuild the regional conditioning on THIS
+    graph — refine's samplers must keep the per-character separation + LoRA
+    hooks (reference phase 3), not run regional-blind (2026-07-06 rework).
+    ``first_pass=True`` (the legacy full-rerun path) additionally re-uploads
+    the approved base image, rebuilds the base-CN regional pass, and applies
+    the control strips — full parity with /api/queue so the reproduced
+    latent matches the original generation.
+    No-ops harmlessly for non-regional shots.
+    """
+    from app.routes.sam import _upload_image_flexible
+    regions = getattr(params, "regions", None)
+    if isinstance(regions, list):
+        for region in regions:
+            mask = region.get("mask") if isinstance(region, dict) else None
+            if mask and (mask.startswith("data:") or mask.startswith("/view")
+                         or mask.startswith("http")):
+                region["mask"] = await _upload_image_flexible(
+                    client, comfyui_url, mask, prefix="SB_region")
+    if first_pass:
+        base = getattr(params, "base_image", None)
+        if base and (base.startswith("data:") or base.startswith("/view")
+                     or base.startswith("http")):
+            params.base_image = await _upload_image_flexible(
+                client, comfyui_url, base, prefix="SB_base")
+        build_regional_pass(graph, params)
+        strip_krea2_control(graph, params)
+        strip_controlnet(graph, params)
+    build_regions(graph, params)
+    build_attention_couple(graph, params)
 
 router = APIRouter()
 
@@ -109,9 +157,18 @@ async def api_refine(request: Request, payload: RunPayload):
     except Exception as e:
         return JSONResponse({"error": f"Failed to load step 1 workflow: {e}"}, status_code=500)
 
+    _resolve_seed(params)
     apply_param_map(graph, "image_first", params)
 
     async with httpx.AsyncClient() as client:
+        # Regional/control parity with /api/queue — the reproduced latent must
+        # match the original generation (base-CN pass, regions, AC, strips).
+        try:
+            await _prepare_regional(graph, params, client, comfyui_url,
+                                    first_pass=True)
+        except Exception as e:
+            return JSONResponse({"error": f"Failed to prepare regional refine: {e}"},
+                                status_code=500)
         try:
             qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id, preview_method=preview_method)
         except httpx.HTTPError as e:
@@ -173,8 +230,19 @@ async def api_refine_step2(request: Request):
 
         # Resolve the arch-specific secondpass workflow (mirrors the firstpass
         # selection). Illustrious/SDXL → "image_second" (no suffix).
-        _ARCH_SUFFIX = {"flux": "_flux", "anima": "_anima", "z-image": "_zimage"}
-        second_stage = "image_second" + _ARCH_SUFFIX.get(params.model_arch or "", "")
+        _ARCH_SUFFIX = {"flux": "_flux", "anima": "_anima", "z-image": "_zimage",
+                        "krea2": "_krea2"}
+        # Regional detail shots run the composition-safe DETAIL stage instead: it
+        # decodes the step-1 Attention Couple latent and runs ONLY the per-character
+        # detailers — no LatentUpscaleBy / global re-diffusion (which re-imagines
+        # the whole frame and collapses the regional composition). image_secondpass
+        # is left untouched for its own hires-refine purpose. illustrious only (the
+        # arch that ships the FaceDetailer template build_detailers replaces).
+        _detail = getattr(params, "detail_regions", None)
+        if isinstance(_detail, list) and _detail and (params.model_arch or "") == "illustrious":
+            second_stage = "image_detail"
+        else:
+            second_stage = "image_second" + _ARCH_SUFFIX.get(params.model_arch or "", "")
 
         # Queue step 2
         try:
@@ -182,79 +250,39 @@ async def api_refine_step2(request: Request):
         except Exception as e:
             return JSONResponse({"error": f"Failed to load step 2 workflow: {e}"}, status_code=500)
 
+        _resolve_seed(params)
         apply_param_map(graph, second_stage, params)
 
+        # Regional shots: the step-2 upscale SAMPLER keeps the per-character
+        # separation + LoRA hooks (masked conds + AC patch on its model) —
+        # previously it re-sampled regional-blind and washed identity before
+        # the detailers repaired it (2026-07-06 rework). Runs BEFORE
+        # build_detailers (the per-char detailer chain replaces the shipped
+        # FaceDetailers afterwards, on its own per-char stacks).
         try:
-            qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id, preview_method=preview_method)
-        except httpx.HTTPError as e:
-            return JSONResponse({"error": f"ComfyUI error queuing step 2: {e}"}, status_code=502)
-
-    return {
-        "step": 2,
-        "prompt_id": qr["prompt_id"],
-        "client_id": qr["client_id"],
-    }
-
-
-@router.post("/api/refine/step3")
-async def api_refine_step3(request: Request):
-    """
-    Queue step 3 after step 2 has completed.
-    Body: { "step2_prompt_id": str, "params": StageParams }
-    The output image from step 2's SaveImage is uploaded to input/ then loaded.
-    """
-    body = await request.json()
-    step2_prompt_id = body.get("step2_prompt_id")
-    params_dict = body.get("params", {})
-    comfyui_url = comfyui_from_header(request)
-    shared_client_id = client_id_from_header(request)
-    preview_method = preview_method_from_header(request)
-
-    if not step2_prompt_id:
-        return JSONResponse({"error": "step2_prompt_id required"}, status_code=400)
-
-    params = StageParams(**params_dict)
-
-    async with httpx.AsyncClient() as client:
-        # Find the output image from step 2 (node 109 = SaveImage)
-        outputs = await _extract_output_files(client, comfyui_url, step2_prompt_id, ["109"])
-        img_info = outputs.get("109")
-
-        if not img_info:
-            return JSONResponse({"error": "Could not find image output from step 2. "
-                                "Check that SaveImage node 109 exists in the secondpass workflow."},
-                                status_code=404)
-
-        img_filename = img_info.get("filename", "")
-        img_subfolder = img_info.get("subfolder", "")
-        img_type = img_info.get("type", "output")
-
-        # Upload step 2 output to input/ so LoadImage can find it
-        try:
-            uploaded_name = await _copy_output_to_input(
-                client, comfyui_url, img_filename, img_subfolder, img_type
-            )
+            await _prepare_regional(graph, params, client, comfyui_url)
         except Exception as e:
-            return JSONResponse({"error": f"Failed to copy image to input: {e}"}, status_code=500)
+            return JSONResponse({"error": f"Failed to prepare regional step 2: {e}"},
+                                status_code=500)
 
-        # Set the image filename for step 3's LoadImage node
-        params.input_image = uploaded_name
+        # Per-character detail-pass masks arrive as data URLs (builder
+        # silhouettes) — upload to ComfyUI input/ so each DetailerForEach's
+        # LoadImage can find them, exactly like the first-pass region masks
+        # (queue.py). Must run BEFORE build_detailers reads region["mask"].
+        detail_regions = getattr(params, "detail_regions", None)
+        if isinstance(detail_regions, list):
+            from app.routes.sam import _upload_image_flexible
+            for region in detail_regions:
+                mask = region.get("mask") if isinstance(region, dict) else None
+                if mask and (mask.startswith("data:") or mask.startswith("/view")
+                             or mask.startswith("http")):
+                    try:
+                        region["mask"] = await _upload_image_flexible(
+                            client, comfyui_url, mask, prefix="SB_detailmask")
+                    except Exception as e:
+                        return JSONResponse(
+                            {"error": f"Failed to upload detail mask: {e}"}, status_code=500)
 
-        # Queue step 3
-        try:
-            graph = load_workflow("image_third")
-        except Exception as e:
-            return JSONResponse({"error": f"Failed to load step 3 workflow: {e}"}, status_code=500)
-
-        apply_param_map(graph, "image_third", params)
-
-        try:
-            qr = await queue_prompt(client, comfyui_url, graph, client_id=shared_client_id, preview_method=preview_method)
-        except httpx.HTTPError as e:
-            return JSONResponse({"error": f"ComfyUI error queuing step 3: {e}"}, status_code=502)
-
-    return {
-        "step": 3,
-        "prompt_id": qr["prompt_id"],
-        "client_id": qr["client_id"],
-    }
+        # Per-character detail pass (regional LoRA isolation): when the shot has
+        # detail_regions, swap the whole-frame FaceDetailers for a per-character
+        # Deta

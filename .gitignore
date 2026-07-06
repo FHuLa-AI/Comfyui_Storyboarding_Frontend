@@ -15,6 +15,7 @@ backend/output/
 
 # Debug files
 debug_*.json
+docs/
 
 # OS
 .DS_Store
@@ -32,3 +33,6 @@ workflows/*.bak
 
 # Logs
 *.log
+
+# Media cache (large binaries)
+backend/data/media_cache/

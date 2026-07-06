@@ -63,7 +63,7 @@ SB._saveSettingsFromForms = function () {
  * fall back to SB.ARCH_SETTING_DEFAULTS via SB.archSetting.
  */
 SB._archSettingsNodeDefs = function (s, row) {
-    var archColors = { illustrious: "#60a5fa", flux: "#f59e0b", anima: "#34d399", "z-image": "#a78bfa" };
+    var archColors = { illustrious: "#60a5fa", flux: "#f59e0b", anima: "#34d399", "z-image": "#a78bfa", krea2: "#f472b6" };
     return Object.keys(SB.ARCH_LABELS).map(function (arch) {
         return {
             id: "arch-" + arch, title: SB.ARCH_LABELS[arch] + " defaults",
@@ -218,51 +218,22 @@ SB._settingsNodeDefs = function (s, esc, row) {
             },
         },
         {
-            id: "nodes-img", title: "Image Workflow Nodes", color: "#38bdf8", icon: "git-branch",
+            id: "custom-workflows", title: "Custom Workflows", color: "#2dd4bf", icon: "git-branch",
             port: "IN/OUT", open: false,
             body: function () {
-                return '<div class="settings-hint" style="margin-bottom:0.4rem;">Node IDs from your ComfyUI image workflow</div>' +
-                    '<div class="settings-row--compact">' +
-                    row("Seed", "nodeSeed", s.nodeSeed) +
-                    row("W/H", "nodeWidth", s.nodeWidth) +
-                    '</div>' +
-                    '<div class="settings-row--compact">' +
-                    row("Mapping text", "nodeMappingText", s.nodeMappingText) +
-                    row("BW node", "nodeBranchingWild", s.nodeBranchingWild) +
-                    '</div>' +
-                    '<div class="settings-row--compact">' +
-                    row("Checkpoint", "nodeCheckpoint", s.nodeCheckpoint) +
-                    row("SaveLatent (1)", "nodeSaveLatent", s.nodeSaveLatent) +
-                    '</div>' +
-                    '<div class="settings-row--compact">' +
-                    row("LoadLatent (2)", "nodeLoadLatent", s.nodeLoadLatent) +
-                    row("LoadImage (3)", "nodeLoadImageStep3", s.nodeLoadImageStep3) +
-                    '</div>';
+                return SB.customWorkflows
+                    ? SB.customWorkflows.settingsBody()
+                    : '<div class="settings-hint">Custom workflow module not loaded.</div>';
             },
         },
-        {
-            id: "nodes-output", title: "Output Nodes", color: "#38bdf8", icon: "save",
-            port: "IN", open: false,
-            body: function () {
-                return '<div class="settings-row--compact">' +
-                    row("Step 1 Save", "nodeSaveImageStep1", s.nodeSaveImageStep1) +
-                    row("Step 2 Save", "nodeSaveImageStep2", s.nodeSaveImageStep2) +
-                    '</div>' +
-                    '<div class="settings-row--compact">' +
-                    row("Step 3 Save", "nodeSaveImageStep3", s.nodeSaveImageStep3) +
-                    row("Video output", "nodeVideoOutput", s.nodeVideoOutput) +
-                    '</div>' +
-                    '<div class="settings-row--compact">' +
-                    row("Edit inpaint", "nodeEditInpaintOutput", s.nodeEditInpaintOutput) +
-                    row("Edit instruct", "nodeEditInstructOutput", s.nodeEditInstructOutput) +
-                    '</div>';
-            },
-        },
+        // "Image Workflow Nodes" / "Output Nodes" sections retired 2026-07-04
+        // (BW retirement): bundled node IDs live in backend/app/param_maps.py;
+        // custom graphs are bound per-feature via the workflow slots instead.
         {
             id: "tokens", title: "Path Tokens", color: "#a78bfa", icon: "shuffle",
             port: "OUT", open: false,
             body: function () {
-                return '<div class="settings-hint" style="margin-bottom:0.4rem;">Comma-separated options for BW path generation</div>' +
+                return '<div class="settings-hint" style="margin-bottom:0.4rem;">Comma-separated composition/angle tokens — used for prompt randomization (image gen, video prompts, training captions)</div>' +
                     row("Compositions", "compositions", s.compositions, { textarea: true, hint: "e.g. Full,portrait,negative,iso,diorama" }) +
                     row("Angles", "angles", s.angles, { textarea: true, hint: "e.g. side,high,dutch,below,pov" });
             },
@@ -346,8 +317,13 @@ SB.renderSettingsPanel = function () {
         var portHtml = n.port
             ? '<span class="settings-node-port"><span class="settings-node-port-dot" style="background:' + n.color + ';"></span> ' + n.port + '</span>'
             : '';
+        // Workflow badge — custom node-graph icon at the LEFT edge of the
+        // feature; tap to view/import the feature's workflows (drag-drop too).
+        var wfBadge = (SB.featureWorkflows && SB.featureWorkflows.hasSlots(n.id))
+            ? SB.featureWorkflows.badgeHtml(n.id) : '';
         nodesHtml += '<div class="settings-node' + (n.open ? ' open' : '') + (n.danger ? ' settings-danger-zone' : '') + '" data-node="' + n.id + '">' +
             '<div class="settings-node-header">' +
+                wfBadge +
                 '<span class="settings-node-dot" style="color:' + n.color + ';background:' + n.color + ';"></span>' +
                 '<span class="settings-node-title">' + SB.icon(n.icon, 14) + ' ' + esc(n.title) + '</span>' +
                 portHtml +
@@ -464,6 +440,12 @@ SB.renderSettingsPanel = function () {
         SB.renderSettingsPanel();
     });
 
+    // Custom workflows section (import / bindings / runner)
+    if (SB.customWorkflows) SB.customWorkflows.wireSettings();
+
+    // Per-feature workflow slots (drop zones + visual binder)
+    if (SB.featureWorkflows) SB.featureWorkflows.wireSettings();
+
     // ---- Data management buttons ----
     function clearEntities(type, label) {
         var count = SB.loadEntities(type).length;
@@ -501,7 +483,4 @@ SB.renderSettingsPanel = function () {
         SB.db.remove("bw_assets_" + pid);
         ["styles", "characters", "locations", "actions"].forEach(function (type) {
             SB.db.remove("bw_gallery_" + type);
-        });
-        alert("All data cleared. Settings preserved.");
-    });
-};
+        }
